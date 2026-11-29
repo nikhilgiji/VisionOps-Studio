@@ -1,0 +1,38 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime state, data, models, caches, fixtures
+.env
+.env.*
+!.env.example
+var/
+data/
+models/
+cache/
+*.db
+*.sqlite
+*.sqlite3
+*.onnx
+*.engine
+*.plan
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

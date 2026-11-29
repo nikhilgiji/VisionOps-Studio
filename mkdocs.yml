@@ -1,0 +1,13 @@
+site_name: VisionOps Studio
+site_description: Open-source, performance-first computer vision engineering workspace
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: violet
+nav:
+  - Home: index.md
+  - Python SDK: sdk.md
+  - Engineering Matrix: engineering/FEATURE_MATRIX_BY_VERSION.md
+  - Product Roadmap: product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md
