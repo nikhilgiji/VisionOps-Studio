@@ -8,6 +8,9 @@ theme:
       accent: violet
 nav:
   - Home: index.md
+  - Getting Started: getting-started.md
+  - Workflows Guide: workflows.md
   - Python SDK: sdk.md
+  - REST API & CLI: api-and-cli.md
   - Engineering Matrix: engineering/FEATURE_MATRIX_BY_VERSION.md
   - Product Roadmap: product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md
