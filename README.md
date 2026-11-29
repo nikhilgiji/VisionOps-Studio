@@ -1,6 +1,7 @@
 # VisionOps Studio
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Documentation Status](https://readthedocs.org/projects/visionops-studio/badge/?version=latest)](https://visionops-studio.readthedocs.io/en/latest/?badge=latest)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-indigo.svg)](https://www.python.org/)
 [![Frontend](https://img.shields.io/badge/UI-React_%2B_TypeScript_%2B_Vite-violet.svg)](frontend/)
 [![Status](https://img.shields.io/badge/release-v1.0.0-emerald.svg)](CHANGELOG.md)
