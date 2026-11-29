@@ -1,16 +1,46 @@
 site_name: VisionOps Studio
 site_description: Open-source, performance-first computer vision engineering workspace
+repo_name: nikhilgiji/visionops-studio
+repo_url: https://github.com/nikhilgiji/visionops-studio
+
 theme:
   name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: indigo
       accent: violet
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: violet
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
   - Workflows Guide: workflows.md
   - Python SDK: sdk.md
   - REST API & CLI: api-and-cli.md
-  - Engineering Matrix: engineering/FEATURE_MATRIX_BY_VERSION.md
-  - Product Roadmap: product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md
+  - Roadmap:
+      - Engineering Matrix: engineering/FEATURE_MATRIX_BY_VERSION.md
+      - Product Roadmap & Ship Criteria: product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md
