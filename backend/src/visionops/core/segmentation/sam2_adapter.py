@@ -25,6 +25,7 @@ class SAM2Adapter:
     def capabilities(self) -> CapabilityManifest:
         torch_ok = False
         sam2_ok = False
+        hf_sam2_ok = False
         cuda_ok = False
         try:
             import torch  # type: ignore[import-not-found]
@@ -37,14 +38,23 @@ class SAM2Adapter:
             sam2_ok = True
         except ImportError:
             pass
+        try:
+            import safetensors  # type: ignore[import-not-found]  # noqa: F401
+            from transformers import Sam2Model  # type: ignore[import-not-found]  # noqa: F401
+            hf_sam2_ok = True
+        except ImportError:
+            pass
 
-        available = torch_ok and sam2_ok and (self.checkpoint_path is not None and self.checkpoint_path.exists())
+        ckpt_ok = self.checkpoint_path is not None and self.checkpoint_path.exists()
+        is_safetensors = ckpt_ok and self.checkpoint_path is not None and self.checkpoint_path.suffix.lower() == ".safetensors"
+        backend_ok = hf_sam2_ok if is_safetensors else (sam2_ok or hf_sam2_ok)
+        available = torch_ok and backend_ok and ckpt_ok
         reason = None
         if not torch_ok:
             reason = "PyTorch not installed (install optional [gpu] extra)."
-        elif not sam2_ok:
-            reason = "SAM 2 package not installed (pip install git+https://github.com/facebookresearch/sam2.git)."
-        elif not available:
+        elif not backend_ok:
+            reason = "Install transformers+safetensors (for .safetensors) or sam2 (for .pt)."
+        elif not ckpt_ok:
             reason = "SAM 2 checkpoint file not configured or missing."
 
         return CapabilityManifest(

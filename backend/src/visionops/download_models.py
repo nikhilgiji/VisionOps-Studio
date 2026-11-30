@@ -16,9 +16,9 @@ from pathlib import Path
 
 DEFAULT_MODELS = {
     "sam2": {
-        "filename": "sam2.1_hiera_large.pt",
-        "url": "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt",
-        "description": "SAM 2.1 Hiera Large (Auto Segment · Default)",
+        "filename": "model.safetensors",
+        "url": "https://huggingface.co/facebook/sam2-hiera-large/resolve/main/model.safetensors",
+        "description": "SAM 2 Hiera Large (.safetensors · Auto Segment · Default)",
     },
     "sam3": {
         "hf_repo": "facebook/sam3",

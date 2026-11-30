@@ -360,7 +360,7 @@ export default function App() {
     try {
       const outFolder = `${folderPrefix}_${Date.now().toString().slice(-4)}`;
       const res = await api.submitJob({
-        operation: 'extract_frames',
+        operation: 'video.extract_frames',
         config: {
           input_root_alias: 'input',
           output_root_alias: 'output',
