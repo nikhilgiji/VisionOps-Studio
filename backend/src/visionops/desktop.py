@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import threading
 import time
 import webbrowser
@@ -51,6 +52,17 @@ def main() -> None:
         ],
     )
     logging.getLogger("visionops.desktop").info("Diagnostic log file active: %s", log_file)
+
+    # Auto-bootstrap ffmpeg & ffprobe on first launch if not already on system PATH
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        try:
+            import static_ffmpeg  # type: ignore[import-not-found]
+
+            logging.getLogger("visionops.desktop").info("FFmpeg/ffprobe not found on PATH; auto-downloading via static-ffmpeg...")
+            static_ffmpeg.add_paths()
+            logging.getLogger("visionops.desktop").info("FFmpeg/ffprobe ready on PATH.")
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("visionops.desktop").warning("Automatic FFmpeg bootstrap failed: %s", exc)
 
     models_dir = Path("./models").resolve()
     models_dir.mkdir(parents=True, exist_ok=True)

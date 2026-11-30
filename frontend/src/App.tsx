@@ -365,7 +365,7 @@ export default function App() {
           input_root_alias: 'input',
           output_root_alias: 'output',
           output_relative_dir: outFolder,
-          sources: [targetVid],
+          source_paths: [targetVid],
           mode: 'every_nth',
           every_nth: samVideoEveryNth,
           naming: { prefix: filePrefix, suffix: '', zero_pad: 5, start_index: 0, include_source_stem: true, image_format: 'jpg' },

@@ -74,7 +74,14 @@ def probe_video(path: Path, timeout_seconds: int = 20) -> VideoMetadata:
         "-of", "json",
         str(path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, check=False)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, check=False)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            "FFmpeg/ffprobe not found on system PATH. Install FFmpeg "
+            "(Windows: 'winget install Gyan.FFmpeg', macOS: 'brew install ffmpeg', Linux: 'sudo apt install ffmpeg') "
+            "and restart VisionOps Studio."
+        ) from exc
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe failed: {proc.stderr.strip() or 'unknown error'}")
 
