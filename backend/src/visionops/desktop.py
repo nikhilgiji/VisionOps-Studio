@@ -33,12 +33,14 @@ def _ensure_default_models_background(models_dir: Path) -> None:
         return
     try:
         logging.getLogger("visionops.desktop").info("Checking/downloading default models in %s ...", models_dir)
-        download_models_main(["--models-dir", str(models_dir), "--all"])
+        download_models_main(["--models-dir", str(models_dir), "--only", "all"])
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("visionops.desktop").warning("Default model bootstrap skipped/failed: %s", exc)
 
 
 def main() -> None:
+    # Single-user desktop executable allows full local output paths (e.g. C:\Users\...\out) as well as relative paths
+    os.environ.setdefault("VISIONOPS_ALLOW_LOCAL_ABSOLUTE_PATHS", "true")
     settings = Settings()
     settings.ensure_local_dirs()
     log_file = settings.state_dir.resolve() / "visionops_diagnostics.log"
@@ -82,9 +84,31 @@ def main() -> None:
     worker_thread.start()
 
     url = f"http://{settings.host}:{settings.port}"
-    threading.Thread(target=_open_browser_later, args=(url,), daemon=True).start()
-
     app = create_app(settings)
+
+    # Launch in a native desktop window (Edge WebView2 / Cocoa WebKit) if pywebview is available;
+    # otherwise fall back cleanly to the user's default browser.
+    use_browser_only = os.environ.get("VISIONOPS_OPEN_IN_BROWSER", "").lower() in {"1", "true", "yes"}
+    if not use_browser_only:
+        try:
+            import webview  # type: ignore[import-not-found]
+
+            server_thread = threading.Thread(
+                target=uvicorn.run,
+                args=(app,),
+                kwargs={"host": settings.host, "port": settings.port},
+                daemon=True,
+                name="visionops-api",
+            )
+            server_thread.start()
+            time.sleep(1.2)
+            webview.create_window("VisionOps Studio", url, width=1400, height=900, min_size=(1024, 680))
+            webview.start()
+            return
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("visionops.desktop").info("Native window unavailable (%s); opening browser.", exc)
+
+    threading.Thread(target=_open_browser_later, args=(url,), daemon=True).start()
     uvicorn.run(app, host=settings.host, port=settings.port)
 
 

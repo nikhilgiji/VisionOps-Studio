@@ -173,7 +173,7 @@ export default function App() {
   const [splitVal, setSplitVal] = useState<number>(0.2);
   const [splitTest, setSplitTest] = useState<number>(0.1);
   const [splitSeed, setSplitSeed] = useState<number>(42);
-  const [splitGroupBySource, setSplitGroupBySource] = useState<boolean>(true);
+  const [splitGroupBySource, setSplitGroupBySource] = useState<boolean>(false);
   const [qcBlurThreshold, setQcBlurThreshold] = useState<number>(15.0);
   const [qcReportDir, setQcReportDir] = useState<string>('qc_report_latest');
   const [splitResult, setSplitResult] = useState<{ counts: { train: number; val: number; test: number }; group_count: number | null } | null>(null);
