@@ -26,14 +26,17 @@ def process_one_job(settings: Settings, store: JobStore, worker_id: str) -> bool
 
     job_id = job["id"]
     cfg = job["config"]
-    roots = SafeRootManager(settings.get_roots())
+    roots = SafeRootManager(
+        settings.get_roots(),
+        allow_local_absolute_paths=settings.allow_local_absolute_paths,
+    )
 
     try:
         op = job["operation"]
         if op == "image.transform":
             input_alias = cfg.get("input_root_alias", "output")
             output_alias = cfg.get("output_root_alias", "output")
-            output_subdir = cfg.get("output_relative_dir", f"img_run_{job_id[:8]}")
+            output_subdir = (cfg.get("output_absolute_dir") if settings.allow_local_absolute_paths else None) or cfg.get("output_relative_dir", f"img_run_{job_id[:8]}")
             source_paths: list[str] = cfg["source_paths"]
             base_output_dir = roots.resolve(output_alias, output_subdir, require_writable=True)
 
@@ -75,7 +78,7 @@ def process_one_job(settings: Settings, store: JobStore, worker_id: str) -> bool
 
         input_alias = cfg.get("input_root_alias", "input")
         output_alias = cfg.get("output_root_alias", "output")
-        output_subdir = cfg.get("output_relative_dir", f"run_{job_id[:8]}")
+        output_subdir = (cfg.get("output_absolute_dir") if settings.allow_local_absolute_paths else None) or cfg.get("output_relative_dir", f"run_{job_id[:8]}")
         source_paths: list[str] = cfg["source_paths"]
 
         base_output_dir = roots.resolve(output_alias, output_subdir, require_writable=True)

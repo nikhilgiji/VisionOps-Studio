@@ -17,7 +17,7 @@ AppPublisherURL={#MyAppURL}
 DefaultDirName={localappdata}\VisionOpsStudio
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
-OutputDir=dist
+OutputDir=..\..\dist
 OutputBaseFilename=VisionOpsStudio-Setup
 Compression=lzma
 SolidCompression=yes
@@ -31,11 +31,11 @@ Name: "addtopath"; Description: "Add VisionOps Studio to user PATH"; GroupDescri
 Name: "installai"; Description: "Download & install AI runtime (PyTorch, SAM 2, Depth Anything V2, Grounding DINO, RT-DETR, ONNX)"; GroupDescription: "AI Runtime & Default Models:"
 
 [Files]
-Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "pyproject.toml"; DestDir: "{app}"; Flags: ignoreversion
-Source: "backend\*"; DestDir: "{app}\backend"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "frontend\dist\*"; DestDir: "{app}\frontend\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "installer\windows\bootstrap_runtime.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\pyproject.toml"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\backend\*"; DestDir: "{app}\backend"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\frontend\dist\*"; DestDir: "{app}\frontend\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "bootstrap_runtime.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
