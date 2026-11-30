@@ -31,6 +31,12 @@ cache/
 *.pt
 *.ckpt
 *.safetensors
+*.jit
+*.torchscript
+*.gguf
+*.tflite
+*.mlpackage
+*.uploading
 
 # OS / Editor
 .DS_Store

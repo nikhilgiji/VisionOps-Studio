@@ -47,7 +47,7 @@ We are currently building **`V0.1` (Core Local Vertical Slice)** ahead of the **
 ## Version 2.0 (`R2`) — Intelligence, Optimization & Multi-Platform Distribution
 
 **Target Audience:** Broader CV & annotation teams across Windows, Linux, and macOS workstations.  
-**Core Value:** Scale productivity with VisionOps Copilot (BYOM), MCP interoperability, semantic search, Dataset Doctor, calibrated INT8, Depth/Object Detection modules, Data/Asset separation with Projections, SQL-like dataset querying, Shapes View with shape-level embeddings, TIDE error diagnostics, SQL Metadata Sink & External SQL Connectors (PostgreSQL/MySQL/SQL Server/SQLite), `AsyncVisionOps` + programmatic `Pipeline` builder + Jupyter helpers + **Copy as Python** + **Developer Hub** (`DX-007`–`DX-014`, `DX-016`), and native OS installers.
+**Core Value:** Scale productivity with VisionOps Agent (BYOM), MCP interoperability, semantic search, Dataset Doctor, calibrated INT8, Depth/Object Detection modules, Live Video Inference & MLflow-Style Metrics Studio (`VO-049`), Data/Asset separation with Projections, SQL-like dataset querying, Shapes View with shape-level embeddings, TIDE error diagnostics, SQL Metadata Sink & External SQL Connectors (PostgreSQL/MySQL/SQL Server/SQLite), Side-by-Side Video Comparison & Hard-Frame Extractor (with custom prefix, save location, and folder name), `AsyncVisionOps` + programmatic `Pipeline` builder + Jupyter helpers + **Copy as Python** + **Developer Hub** (`DX-007`–`DX-014`, `DX-016`), and native OS installers.
 
 - **OKR:** Reduce dataset debugging and optimization effort while expanding safe access across non-Docker workstations.
 - **KPIs:**

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     lease_seconds: int = 30
     max_scan_entries: int = 2000
     max_upload_bytes: int = 500 * 1024 * 1024  # 500 MB default upload cap
+    allow_local_absolute_paths: bool = False  # Opt-in for local desktop absolute output paths
+    sam2_checkpoint: Path = Path("./models/sam2.1_hiera_large.pt")
+    sam2_config: str = "configs/sam2.1/sam2.1_hiera_l.yaml"
 
     @property
     def db_path(self) -> Path:

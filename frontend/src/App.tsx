@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { api, JobRecord, MediaEntry, VideoMetadata } from './api';
 
-type Tab = 'dashboard' | 'extract' | 'image' | 'dataset' | 'pipelines' | 'segmentation' | 'conversion' | 'jobs';
+type Tab = 'dashboard' | 'extract' | 'image' | 'dataset' | 'pipelines' | 'segmentation' | 'auto_depth' | 'auto_detect' | 'live_inference' | 'tide_eval' | 'conversion' | 'copilot' | 'integrations' | 'jobs';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -66,7 +66,9 @@ export default function App() {
   const [probed, setProbed] = useState<{ path: string; meta: VideoMetadata } | null>(null);
 
   // Video Studio
+  const [videoSubTab, setVideoSubTab] = useState<'extract' | 'compare'>('extract');
   const [sourceSubdir, setSourceSubdir] = useState<string>('');
+  const [previewVideoIdx, setPreviewVideoIdx] = useState<number>(0);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [mode, setMode] = useState<'every_nth' | 'fps'>('every_nth');
   const [everyNth, setEveryNth] = useState<number>(10);
@@ -78,8 +80,77 @@ export default function App() {
   const [namePreview, setNamePreview] = useState<string[]>([]);
   const [copiedSdk, setCopiedSdk] = useState(false);
 
+  // Side-by-Side Compare & Hard-Frame Extractor (VO-048)
+  const rawVideoRef = useRef<HTMLVideoElement | null>(null);
+  const predVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [cmpRawFolder, setCmpRawFolder] = useState<string>('');
+  const [cmpPredFolder, setCmpPredFolder] = useState<string>('');
+  const [cmpMatchedPairs, setCmpMatchedPairs] = useState<{ name: string; raw: string; pred: string }[]>([]);
+  const [cmpRawVideo, setCmpRawVideo] = useState<string>('');
+  const [cmpPredVideo, setCmpPredVideo] = useState<string>('');
+  const [cmpPrefix, setCmpPrefix] = useState<string>('hard');
+  const [cmpFolder, setCmpFolder] = useState<string>('hard_frames_raw');
+  const [cmpPredOutFolder, setCmpPredOutFolder] = useState<string>('hard_frames_seg');
+  const [cmpFormat, setCmpFormat] = useState<'jpg' | 'png' | 'webp'>('jpg');
+  const [cmpReason, setCmpReason] = useState<string>('missed_object');
+  const [cmpExtracted, setCmpExtracted] = useState<{ output_filename: string; timestamp_seconds: number; failure_reason: string }[]>([]);
+
   // Presets
   const [presets, setPresets] = useState<{ id: string; name: string; operation: string; config: Record<string, unknown>; is_builtin: boolean }[]>([]);
+
+  // Live Video Inference & MLflow-Style Metrics Studio (VO-049)
+  type InferenceRun = {
+    run_id: string;
+    run_name?: string;
+    model_name: string;
+    model_task?: string;
+    runtime_backend?: string;
+    runtime_note?: string | null;
+    video_relative_path: string;
+    annotated_video_relative_path?: string | null;
+    class_counts?: Record<string, number>;
+    created_at_utc: string;
+    params: Record<string, unknown>;
+    metrics: {
+      frames_evaluated: number;
+      total_detections: number;
+      mean_latency_ms: number;
+      p95_latency_ms: number;
+      mean_fps: number;
+      mean_confidence: number;
+    };
+    series: {
+      frame_index: number;
+      filename: string;
+      latency_ms: number;
+      fps: number;
+      detections: number;
+      avg_confidence: number;
+    }[];
+  };
+  const [infModels, setInfModels] = useState<{ name: string; size_bytes: number; size_mb: number; format: string }[]>([]);
+  const [infConfigs, setInfConfigs] = useState<{ name: string; size_bytes: number; format: string }[]>([]);
+  const [infSelectedConfig, setInfSelectedConfig] = useState<string>('');
+  const [infUploadingConfig, setInfUploadingConfig] = useState<boolean>(false);
+  const [infRuns, setInfRuns] = useState<InferenceRun[]>([]);
+  const [infActiveRun, setInfActiveRun] = useState<InferenceRun | null>(null);
+  const [infSelectedModel, setInfSelectedModel] = useState<string>('builtin_telemetry_probe');
+  const [infModelTask, setInfModelTask] = useState<string>('detection');
+  const [infPrompt, setInfPrompt] = useState<string>('');
+  const [infSelectedVideo, setInfSelectedVideo] = useState<string>('');
+  const [infVideoFolder, setInfVideoFolder] = useState<string>('');
+  const [infInputMode, setInfInputMode] = useState<'single' | 'folder'>('single');
+  const [infRunName, setInfRunName] = useState<string>('eval-run-01');
+  const [infOutputDir, setInfOutputDir] = useState<string>('inference_runs');
+  const [infEveryNth, setInfEveryNth] = useState<number>(5);
+  const [infConfThreshold, setInfConfThreshold] = useState<number>(0.25);
+  const [infMaxFrames, setInfMaxFrames] = useState<number>(60);
+  const [infInputWidth, setInfInputWidth] = useState<string>('');
+  const [infInputHeight, setInfInputHeight] = useState<string>('');
+  const [infAutoResize, setInfAutoResize] = useState<boolean>(true);
+  const [infResizeMode, setInfResizeMode] = useState<'letterbox' | 'stretch'>('letterbox');
+  const [infUploadingModel, setInfUploadingModel] = useState<boolean>(false);
+  const [infRunning, setInfRunning] = useState<boolean>(false);
 
   // Image Studio
   const [imgRoot, setImgRoot] = useState<'output' | 'input'>('output');
@@ -95,15 +166,37 @@ export default function App() {
   const [imgFormat, setImgFormat] = useState<'jpg' | 'png' | 'webp'>('jpg');
   const [imgOutputDir, setImgOutputDir] = useState<string>('image_studio_run_01');
 
-  // Dataset & QC
+  // Dataset & QC (all user-configurable)
+  const [dsSubdir, setDsSubdir] = useState<string>('');
   const [splitOutDir, setSplitOutDir] = useState<string>('dataset_split_01');
+  const [splitTrain, setSplitTrain] = useState<number>(0.7);
+  const [splitVal, setSplitVal] = useState<number>(0.2);
+  const [splitTest, setSplitTest] = useState<number>(0.1);
+  const [splitSeed, setSplitSeed] = useState<number>(42);
+  const [splitGroupBySource, setSplitGroupBySource] = useState<boolean>(true);
+  const [qcBlurThreshold, setQcBlurThreshold] = useState<number>(15.0);
+  const [qcReportDir, setQcReportDir] = useState<string>('qc_report_latest');
   const [splitResult, setSplitResult] = useState<{ counts: { train: number; val: number; test: number }; group_count: number | null } | null>(null);
   const [qcResult, setQcResult] = useState<{
     summary: { total_images: number; ok_count: number; flagged_count: number; corrupt_count: number; duplicate_count: number; blurry_count: number };
   } | null>(null);
 
-  // Pipelines & File Manager
+  // Pipelines & File Manager (all user-configurable)
+  const [pipeInputMode, setPipeInputMode] = useState<'single' | 'folder'>('single');
+  const [pipeVideoPath, setPipeVideoPath] = useState<string>('');
+  const [pipeFolderPath, setPipeFolderPath] = useState<string>('');
   const [pipeOutDir, setPipeOutDir] = useState<string>('pipeline_run_01');
+  const [pipeEveryNth, setPipeEveryNth] = useState<number>(10);
+  const [pipeEnableTransform, setPipeEnableTransform] = useState<boolean>(true);
+  const [pipeResizeMode, setPipeResizeMode] = useState<'letterbox' | 'fit' | 'exact'>('letterbox');
+  const [pipeWidth, setPipeWidth] = useState<number>(640);
+  const [pipeHeight, setPipeHeight] = useState<number>(640);
+  const [pipeEnableQC, setPipeEnableQC] = useState<boolean>(true);
+  const [pipeBlurThreshold, setPipeBlurThreshold] = useState<number>(15.0);
+  const [pipeEnableSplit, setPipeEnableSplit] = useState<boolean>(true);
+  const [pipeTrain, setPipeTrain] = useState<number>(0.7);
+  const [pipeVal, setPipeVal] = useState<number>(0.2);
+  const [pipeTest, setPipeTest] = useState<number>(0.1);
   const [pipeRunning, setPipeRunning] = useState(false);
   const [pipeResult, setPipeResult] = useState<{
     pipeline_name: string;
@@ -120,14 +213,182 @@ export default function App() {
 
   // AI & Conversion
   const [models, setModels] = useState<{ model_id: string; display_name: string; supported_modes: string[]; available: boolean; unavailable_reason: string | null }[]>([]);
+  const [samLabel, setSamLabel] = useState<string>('Object');
+  const [samModelChoice, setSamModelChoice] = useState<string>('sam2-hiera-large');
+  const [samVideoPath, setSamVideoPath] = useState<string>('');
+  const [samVideoEveryNth, setSamVideoEveryNth] = useState<number>(30);
+  const [samExtractingVideo, setSamExtractingVideo] = useState<boolean>(false);
+  const [samOverlays, setSamOverlays] = useState<string[]>([]);
+  const [samStatus, setSamStatus] = useState<string | null>(null);
+
+  // Integrations Hub (MinIO/S3, Label Studio, MLflow, SQL)
+  const [s3Endpoint, setS3Endpoint] = useState<string>('http://localhost:9000');
+  const [s3Bucket, setS3Bucket] = useState<string>('visionops');
+  const [s3AccessKey, setS3AccessKey] = useState<string>('minioadmin');
+  const [s3SecretKey, setS3SecretKey] = useState<string>('minioadmin');
+  const [s3Prefix, setS3Prefix] = useState<string>('');
+  const [s3Objects, setS3Objects] = useState<{ key: string; size_bytes: number }[]>([]);
+  const [s3UploadPath, setS3UploadPath] = useState<string>('');
+  const [lsUrl, setLsUrl] = useState<string>('http://localhost:8080');
+  const [lsToken, setLsToken] = useState<string>('');
+  const [lsProjectId, setLsProjectId] = useState<number>(1);
+  const [lsPredFile, setLsPredFile] = useState<string>('sam2_polygons/label_studio_predictions.json');
+  const [mlfUri, setMlfUri] = useState<string>('http://localhost:5000');
+  const [mlfExp, setMlfExp] = useState<string>('VisionOps-Studio');
+  const [mlfRunId, setMlfRunId] = useState<string>('');
+  const [intSqlUrl, setIntSqlUrl] = useState<string>('');
+  const [intSqlRun, setIntSqlRun] = useState<string>('workspace_sync_01');
+  const [intStatus, setIntStatus] = useState<string | null>(null);
+  const [samMaxPolygons, setSamMaxPolygons] = useState<number>(20);
+  const [samMaxPoints, setSamMaxPoints] = useState<number>(24);
+  const [samOutDir, setSamOutDir] = useState<string>('sam2_polygons');
+  const [samRunning, setSamRunning] = useState<boolean>(false);
   const [lsExportPreview, setLsExportPreview] = useState<string | null>(null);
   const [convCaps, setConvCaps] = useState<Record<string, boolean> | null>(null);
+  const [convModel, setConvModel] = useState<string>('yolo11n-seg.pt');
+  const [convFormat, setConvFormat] = useState<'onnx' | 'jit' | 'torchscript' | 'coreml'>('onnx');
+  const [convPrecision, setConvPrecision] = useState<'fp32' | 'fp16' | 'int8'>('fp32');
+  const [convImgsz, setConvImgsz] = useState<number>(640);
+  const [convOpset, setConvOpset] = useState<number>(17);
+  const [convOutDir, setConvOutDir] = useState<string>('converted_models');
+  const [convRunning, setConvRunning] = useState<boolean>(false);
+  const [convResult, setConvResult] = useState<{ output_path: string; size_mb: number; onnxruntime_verified: boolean; target_format: string } | null>(null);
+
+  // V2 UI State: Doctor, Search, SQL Export, Depth, Detection, TIDE, Tiling/Augment
+  const [doctorResult, setDoctorResult] = useState<{
+    diagnostics_count: number;
+    diagnostics: { code: string; severity: string; count: number; remediation: string }[];
+    analytics: { total_images: number; resolution_distribution: Record<string, number> };
+  } | null>(null);
+  const [searchMatches, setSearchMatches] = useState<{ relative_path: string; score: number }[]>([]);
+  const [sqlExportMsg, setSqlExportMsg] = useState<string | null>(null);
+  const [sqlConnUrl, setSqlConnUrl] = useState<string>('');
+  const [tileAugMsg, setTileAugMsg] = useState<string | null>(null);
+  const [depthModels, setDepthModels] = useState<{ model_id: string; display_name: string; depth_type: string; available: boolean; unavailable_reason: string | null }[]>([]);
+  const [depthModelChoice, setDepthModelChoice] = useState<string>('depth-anything-v2-large');
+  const [depthOutDir, setDepthOutDir] = useState<string>('depth_maps');
+  const [depthColormap, setDepthColormap] = useState<'inferno' | 'viridis' | 'plasma' | 'magma' | 'grayscale'>('inferno');
+  const [depthRunning, setDepthRunning] = useState<boolean>(false);
+  const [depthPreviews, setDepthPreviews] = useState<string[]>([]);
+  const [depthStatus, setDepthStatus] = useState<string | null>(null);
+  const [detModelChoice, setDetModelChoice] = useState<string>('grounding-dino-tiny');
+  const [detPrompt, setDetPrompt] = useState<string>('"person", "car", "phone", "cup"');
+  const [detMaxBoxes, setDetMaxBoxes] = useState<number>(30);
+  const [detThreshold, setDetThreshold] = useState<number>(0.3);
+  const [detOutDir, setDetOutDir] = useState<string>('grounding_dino_boxes');
+  const [detRunning, setDetRunning] = useState<boolean>(false);
+  const [detPreviews, setDetPreviews] = useState<string[]>([]);
+  const [detStatus, setDetStatus] = useState<string | null>(null);
+  const [detModels, setDetModels] = useState<{ model_id: string; display_name: string; supported_modes: string[]; available: boolean; unavailable_reason: string | null }[]>([]);
+  const [boxExportFmt, setBoxExportFmt] = useState<'coco' | 'yolo' | 'label_studio'>('coco');
+  const [boxExportOut, setBoxExportOut] = useState<string | null>(null);
+  const [tideOut, setTideOut] = useState<{ precision: number; recall: number; counts: Record<string, number> } | null>(null);
+  const [tideGtJson, setTideGtJson] = useState<string>(
+    JSON.stringify(
+      [
+        { label: 'person', box_xyxy: [100, 80, 220, 300] },
+        { label: 'car', box_xyxy: [320, 140, 500, 250] },
+        { label: 'cup', box_xyxy: [50, 60, 95, 120] },
+      ],
+      null,
+      2
+    )
+  );
+  const [tidePredJson, setTidePredJson] = useState<string>(
+    JSON.stringify(
+      [
+        { label: 'person', box_xyxy: [105, 82, 223, 297], score: 0.94 },
+        { label: 'person', box_xyxy: [108, 84, 223, 294], score: 0.62 },
+        { label: 'truck', box_xyxy: [322, 142, 497, 250], score: 0.81 },
+        { label: 'bottle', box_xyxy: [400, 200, 440, 290], score: 0.55 },
+      ],
+      null,
+      2
+    )
+  );
+  const [tideIou, setTideIou] = useState<number>(0.5);
+
+  // Copilot & MCP State (BYOM: Local Open-Weight or Cloud API)
+  const [llmProvider, setLlmProvider] = useState<'deterministic_local' | 'ollama' | 'vllm' | 'openai' | 'gemini'>('ollama');
+  const [llmEndpoint, setLlmEndpoint] = useState<string>('http://127.0.0.1:11434/v1');
+  const [llmModel, setLlmModel] = useState<string>('qwen2.5:7b');
+  const [llmApiKey, setLlmApiKey] = useState<string>('');
+  const [copilotPrompt, setCopilotPrompt] = useState<string>('Extract frames at 2 fps, run dataset QC, and create a train/val/test split');
+  const [copilotPlan, setCopilotPlan] = useState<{
+    id: string;
+    plan_hash: string;
+    provider: string;
+    model: string;
+    status: string;
+    requires_approval: boolean;
+    steps: { tool: string; requires_approval: boolean; arguments: Record<string, unknown> }[];
+  } | null>(null);
+  const [copilotDispatched, setCopilotDispatched] = useState<{ tool: string; status: string; job_id?: string; count?: number; reason?: string; note?: string }[]>([]);
+  const [mcpInfo, setMcpInfo] = useState<{ server_name: string; transport: string; tools: { name: string; description: string; requires_approval: boolean }[] } | null>(null);
+  const [llmStatus, setLlmStatus] = useState<{ connected: boolean; message: string; available_models?: string[] } | null>(null);
+  const [arenaRes, setArenaRes] = useState<{ total_tasks: number; passed: number; pass_rate: number; unauthorized_operations_executed: number } | null>(null);
+  const [modelObj, setModelObj] = useState<'speed_first' | 'accuracy_first' | 'memory_constrained'>('speed_first');
+  const [modelVram, setModelVram] = useState<number>(16);
+  const [modelRec, setModelRec] = useState<{ recommended: { model_id: string; est_vram_gb: number; modes: string[] }; note: string } | null>(null);
+  const [alQueue, setAlQueue] = useState<{ image: string; score: number; uncertainty: number }[]>([]);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'system' | 'light' | 'dark'>(
+    () => (localStorage.getItem('visionops_theme') as 'system' | 'light' | 'dark') || 'system'
+  );
+
+  useEffect(() => {
+    localStorage.setItem('visionops_theme', theme);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = theme === 'dark' || (theme === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
 
   // Jobs
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [expandedJob, setExpandedJob] = useState<{ id: string; images: string[]; manifests: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  async function extractAndSelectFrames(targetVid: string, folderPrefix: string, filePrefix: string) {
+    setSamExtractingVideo(true);
+    setError(null);
+    try {
+      const outFolder = `${folderPrefix}_${Date.now().toString().slice(-4)}`;
+      const res = await api.submitJob({
+        operation: 'extract_frames',
+        config: {
+          input_root_alias: 'input',
+          output_root_alias: 'output',
+          output_relative_dir: outFolder,
+          sources: [targetVid],
+          mode: 'every_nth',
+          every_nth: samVideoEveryNth,
+          naming: { prefix: filePrefix, suffix: '', zero_pad: 5, start_index: 0, include_source_stem: true, image_format: 'jpg' },
+        },
+      });
+      const jobId = res.job.id;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        await new Promise((r) => setTimeout(r, 600));
+        const art = await api.jobArtifacts(jobId);
+        if (art.images && art.images.length > 0) {
+          setImgRoot('output');
+          setSelectedImages(art.images.map((rel) => `${outFolder}/${rel}`));
+          api.images('output').then((imgs) => setImageEntries(imgs.items)).catch(() => {});
+          return;
+        }
+      }
+      setError('Frame extraction is still running — check Jobs & Gallery or click Load Frames again.');
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSamExtractingVideo(false);
+    }
+  }
 
   const loadAll = async () => {
     try {
@@ -182,8 +443,73 @@ export default function App() {
       }).catch(() => {});
     }
     if (tab === 'segmentation') api.models().then((res) => setModels(res.models)).catch(() => {});
+    if (tab === 'auto_depth' || tab === 'auto_detect') {
+      api.depthModels().then((res) => setDepthModels(res.models)).catch(() => {});
+      api.detectionModels().then((res) => setDetModels(res.models)).catch(() => {});
+    }
     if (tab === 'conversion') api.conversionCapabilities().then((res) => setConvCaps(res.capabilities)).catch(() => {});
+    if (tab === 'copilot') api.mcpManifest().then((res) => setMcpInfo(res)).catch(() => {});
   }, [tab, imgRoot]);
+
+  const handleExtractSyncedHardFrame = async () => {
+    if (!cmpRawVideo) return;
+    setError(null);
+    const ts = predVideoRef.current?.currentTime ?? rawVideoRef.current?.currentTime ?? 0;
+    try {
+      const res = await api.extractHardFrame({
+        raw_root_alias: 'input',
+        raw_relative_path: cmpRawVideo,
+        pred_root_alias: 'input',
+        pred_relative_path: cmpPredVideo || null,
+        timestamp_seconds: ts,
+        output_root_alias: 'output',
+        output_folder_name: cmpFolder.trim() || 'hard_frames_raw',
+        pred_output_folder_name: cmpPredOutFolder.trim() || 'hard_frames_seg',
+        prefix: cmpPrefix,
+        image_format: cmpFormat,
+        failure_reason: cmpReason,
+      });
+      setCmpExtracted((prev) => [res.record, ...prev]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Hard-frame extraction failed');
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== 'extract' || videoSubTab !== 'compare') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const step = 1 / 30;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextT = (predVideoRef.current?.currentTime ?? rawVideoRef.current?.currentTime ?? 0) + step;
+        if (predVideoRef.current) predVideoRef.current.currentTime = nextT;
+        if (rawVideoRef.current) rawVideoRef.current.currentTime = nextT;
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prevT = Math.max(0, (predVideoRef.current?.currentTime ?? rawVideoRef.current?.currentTime ?? 0) - step);
+        if (predVideoRef.current) predVideoRef.current.currentTime = prevT;
+        if (rawVideoRef.current) rawVideoRef.current.currentTime = prevT;
+      } else if (e.key.toLowerCase() === 'e' || e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        handleExtractSyncedHardFrame();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        if (predVideoRef.current) {
+          if (predVideoRef.current.paused) {
+            predVideoRef.current.play().catch(() => {});
+            rawVideoRef.current?.play().catch(() => {});
+          } else {
+            predVideoRef.current.pause();
+            rawVideoRef.current?.pause();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab, videoSubTab, cmpRawVideo, cmpPredVideo, cmpFolder, cmpPredOutFolder, cmpPrefix, cmpFormat, cmpReason]);
 
   const applyPreset = (preset: { operation: string; config: Record<string, unknown> }) => {
     const c = preset.config;
@@ -258,6 +584,22 @@ export default function App() {
 
   const completedJobsCount = jobs.filter((j) => j.status === 'completed').length;
 
+  useEffect(() => {
+    if (tab !== 'live_inference' && tab !== 'integrations' && tab !== 'auto_depth' && tab !== 'auto_detect' && tab !== 'conversion') return;
+    api.inferenceModels().then((r) => {
+      setInfModels(r.models);
+      setInfConfigs(r.configs || []);
+    }).catch(() => {});
+    api.inferenceRuns().then((r) => {
+      setInfRuns(r.runs);
+      if (r.runs.length > 0 && !infActiveRun) setInfActiveRun(r.runs[0]);
+      if (r.runs.length > 0 && !mlfRunId) setMlfRunId(r.runs[0].run_id);
+    }).catch(() => {});
+    if (!infSelectedVideo && sources.length > 0) {
+      setInfSelectedVideo(sources[0].relative_path);
+    }
+  }, [tab, sources]);
+
   const navGroups: { label: string; items: { id: Tab; title: string; icon: typeof Film; badge?: string }[] }[] = [
     {
       label: 'Workspace',
@@ -275,24 +617,38 @@ export default function App() {
     {
       label: 'AI & Deployment',
       items: [
-        { id: 'segmentation', title: 'Segmentation', icon: Scan },
+        { id: 'segmentation', title: 'Auto Segment', icon: Scan },
+        { id: 'auto_depth', title: 'Auto Depth', icon: Layers },
+        { id: 'auto_detect', title: 'Auto Detect', icon: Sparkles },
+        { id: 'live_inference', title: 'Live Inference & Metrics', icon: Play, badge: infRuns.length ? String(infRuns.length) : undefined },
+        { id: 'tide_eval', title: 'Model Evaluation (TIDE)', icon: ShieldCheck },
         { id: 'conversion', title: 'Conversion Studio', icon: Wrench },
       ],
     },
     {
       label: 'Operations',
-      items: [{ id: 'jobs', title: 'Jobs & Gallery', icon: Activity, badge: String(jobs.length) }],
+      items: [
+        { id: 'copilot', title: 'Agent & MCP', icon: Code2 },
+        { id: 'integrations', title: 'Integrations Hub', icon: HardDrive },
+        { id: 'jobs', title: 'Jobs & Gallery', icon: Activity, badge: String(jobs.length) },
+      ],
     },
   ];
 
   const tabTitles: Record<Tab, { title: string; subtitle: string }> = {
     dashboard: { title: 'Workspace Overview', subtitle: 'Monitor storage roots, launch workflows, and inspect recent durable jobs.' },
-    extract: { title: 'Video Studio', subtitle: 'Deterministic frame extraction with FFmpeg, safe naming, and atomic manifests.' },
+    extract: { title: 'Video Studio', subtitle: 'Extract frames or compare raw vs. segmentation videos side-by-side.' },
     image: { title: 'Image Studio', subtitle: 'Visual batch image transforms with exact inverse-coordinate provenance.' },
     dataset: { title: 'Dataset Builder & QC', subtitle: 'Source-grouped train/val/test splits and automated corruption/duplicate/blur checks.' },
     pipelines: { title: 'Pipelines & Safe File Manager', subtitle: 'Chain multi-stage workflows or execute collision-checked batch renames.' },
-    segmentation: { title: 'Segmentation & Label Studio Export', subtitle: 'Inference-only model registry and normalized polygonlabels prediction export.' },
+    segmentation: { title: 'Auto Segment & Label Studio Export', subtitle: 'Automatic SAM 2 segmentation with polygon controls, overlay frames, and Label Studio export.' },
+    auto_depth: { title: 'Auto Depth', subtitle: 'Generate 16-bit lossless depth maps and colorized depth previews using Depth Anything V2 or custom models.' },
+    auto_detect: { title: 'Auto Detect', subtitle: 'Automatic bounding-box detection using Grounding DINO, RT-DETR-Large, or custom uploaded models, plus COCO/YOLO/Label Studio export.' },
+    live_inference: { title: 'Live Video Inference & MLflow-Style Metrics', subtitle: 'Load local trained weights (.pt/.onnx/.safetensors), run video inference, and compare per-frame latency & confidence charts.' },
+    tide_eval: { title: 'Model Evaluation (TIDE Diagnostics)', subtitle: 'Pinpoint why object detectors lose accuracy: Classification, Localization, Duplicate, Background, and Missed errors.' },
     conversion: { title: 'Conversion Studio', subtitle: 'PyTorch → ONNX → TensorRT runtime qualification and parity verification.' },
+    copilot: { title: 'VisionOps Agent & MCP', subtitle: 'Connect open-weight local LLMs (Ollama/vLLM) or OpenAI/Gemini APIs to plan and execute MCP workflows.' },
+    integrations: { title: 'Integrations Hub', subtitle: 'Connect MinIO/S3 buckets, push polygons directly to Label Studio, sync runs to MLflow, and export to SQL databases.' },
     jobs: { title: 'Jobs & Artifact Gallery', subtitle: 'Durable background job queue with live status, cancel/retry, and visual output inspection.' },
   };
 
@@ -371,9 +727,36 @@ export default function App() {
             <span className="font-semibold text-slate-900">{tabTitles[tab].title}</span>
           </div>
           <div className="flex items-center gap-3">
+            <select
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as 'system' | 'light' | 'dark')}
+              aria-label="Theme"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+            >
+              <option value="system">Theme: System</option>
+              <option value="dark">Theme: Dark</option>
+              <option value="light">Theme: Light</option>
+            </select>
+            <button
+              onClick={() => setChatDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-2xs transition ${
+                chatDrawerOpen ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {chatDrawerOpen ? 'Close Agent Chat' : 'Ask Agent'}
+            </button>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Root-Scoped Safe I/O
             </span>
+            <a
+              href="https://visionops-studio.readthedocs.io/en/latest/?badge=latest"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
+            >
+              <Bookmark className="h-3.5 w-3.5 text-indigo-600" /> Docs
+            </a>
             <button
               onClick={loadAll}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
@@ -486,8 +869,29 @@ export default function App() {
               </div>
             )}
 
-            {/* VIDEO STUDIO — 2-COLUMN ENTERPRISE LAYOUT */}
+            {/* VIDEO STUDIO — SUB-TABS: EXTRACT FRAMES | SIDE-BY-SIDE COMPARE */}
             {tab === 'extract' && (
+              <div className="space-y-5">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+                  <button
+                    onClick={() => setVideoSubTab('extract')}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+                      videoSubTab === 'extract' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Extract Frames
+                  </button>
+                  <button
+                    onClick={() => setVideoSubTab('compare')}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+                      videoSubTab === 'compare' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Side-by-Side Compare &amp; Hard Frames
+                  </button>
+                </div>
+
+                {videoSubTab === 'extract' && (
               <div className="grid gap-6 lg:grid-cols-12">
                 {/* Left 7 cols: Media Browser & Live Preview */}
                 <div className="space-y-6 lg:col-span-7">
@@ -607,6 +1011,45 @@ export default function App() {
                       </div>
                     )}
                   </section>
+
+                  {sources.length > 0 && (
+                    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+                        <div className="truncate text-xs font-semibold text-slate-900">
+                          Video Preview ({Math.min(previewVideoIdx + 1, sources.length)} / {sources.length}):{' '}
+                          <code className="font-mono text-indigo-700">{sources[Math.min(previewVideoIdx, sources.length - 1)]?.relative_path}</code>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={previewVideoIdx <= 0}
+                            onClick={() => setPreviewVideoIdx((i) => Math.max(0, i - 1))}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          >
+                            ← Prev
+                          </button>
+                          <button
+                            type="button"
+                            disabled={previewVideoIdx >= sources.length - 1}
+                            onClick={() => setPreviewVideoIdx((i) => Math.min(sources.length - 1, i + 1))}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                          >
+                            Next →
+                          </button>
+                        </div>
+                      </div>
+                      <div className="bg-slate-950">
+                        <video
+                          key={sources[Math.min(previewVideoIdx, sources.length - 1)]?.relative_path}
+                          controls
+                          src={`/api/v1/media/preview?root_alias=input&relative_path=${encodeURIComponent(
+                            sources[Math.min(previewVideoIdx, sources.length - 1)]?.relative_path || ''
+                          )}`}
+                          className="aspect-video max-h-[340px] w-full"
+                        />
+                      </div>
+                    </section>
+                  )}
 
                   {probed && (
                     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
@@ -744,6 +1187,177 @@ export default function App() {
                   </section>
                 </div>
               </div>
+                )}
+
+            {/* SIDE-BY-SIDE VIDEO COMPARE & HARD-FRAME EXTRACTOR (VO-048) */}
+            {videoSubTab === 'compare' && (
+              <div className="space-y-5">
+                {/* Auto-Match Folder Loader */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                  <div className="mb-3 flex flex-wrap items-end gap-3">
+                    <div className="flex-1 min-w-[180px]">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Segmentation Folder (under input/)</label>
+                      <input type="text" value={cmpPredFolder} onChange={(e) => setCmpPredFolder(e.target.value)} placeholder="e.g. seg_videos" className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs" />
+                    </div>
+                    <div className="flex-1 min-w-[180px]">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Raw Videos Folder (under input/)</label>
+                      <input type="text" value={cmpRawFolder} onChange={(e) => setCmpRawFolder(e.target.value)} placeholder="e.g. raw_videos" className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs" />
+                    </div>
+                    <button
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const [rawRes, predRes] = await Promise.all([api.sources(cmpRawFolder.trim()), api.sources(cmpPredFolder.trim())]);
+                          const rawMap = new Map(rawRes.items.map((i) => [i.name.toLowerCase(), i.relative_path]));
+                          const pairs = predRes.items
+                            .filter((p) => rawMap.has(p.name.toLowerCase()))
+                            .map((p) => ({ name: p.name, raw: rawMap.get(p.name.toLowerCase())!, pred: p.relative_path }));
+                          setCmpMatchedPairs(pairs);
+                          if (pairs.length > 0) {
+                            setCmpRawVideo(pairs[0].raw);
+                            setCmpPredVideo(pairs[0].pred);
+                          }
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'Folder matching failed');
+                        }
+                      }}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Load & Auto-Match Folders
+                    </button>
+                  </div>
+
+                  {cmpMatchedPairs.length > 0 && (
+                    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50/70 px-3 py-2 text-xs">
+                      <span className="font-semibold text-indigo-800">Auto-Matched ({cmpMatchedPairs.length}):</span>
+                      {cmpMatchedPairs.map((pair) => (
+                        <button
+                          key={pair.name}
+                          onClick={() => { setCmpRawVideo(pair.raw); setCmpPredVideo(pair.pred); }}
+                          className={`rounded-md px-2.5 py-1 font-mono text-[11px] ${cmpPredVideo === pair.pred ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 ring-1 ring-slate-200'}`}
+                        >
+                          {pair.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Segmentation / Predicted Video (Primary)</label>
+                      <select value={cmpPredVideo} onChange={(e) => setCmpPredVideo(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                        <option value="">Select predicted video...</option>
+                        {sources.map((s) => <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Raw Unlabeled Video (Reference)</label>
+                      <select value={cmpRawVideo} onChange={(e) => setCmpRawVideo(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+                        <option value="">Select raw video...</option>
+                        {sources.map((s) => <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Bigger Segmentation Window (8 cols) + Smaller Raw Reference Window (4 cols) */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                  <div className="grid gap-4 lg:grid-cols-12">
+                    <div className="overflow-hidden rounded-xl border border-indigo-200 bg-slate-950 lg:col-span-8">
+                      <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-[11px] font-semibold text-indigo-300">
+                        <span>SEGMENTATION OVERLAY (PRIMARY)</span>
+                        <span className="font-mono text-slate-400">Keys: ← Prev · → Next · Space Play · E Extract</span>
+                      </div>
+                      {cmpPredVideo ? (
+                        <video
+                          ref={predVideoRef}
+                          controls
+                          src={`/api/v1/media/preview?root_alias=input&relative_path=${encodeURIComponent(cmpPredVideo)}`}
+                          onPlay={() => rawVideoRef.current?.play().catch(() => {})}
+                          onPause={() => rawVideoRef.current?.pause()}
+                          onSeeked={() => {
+                            if (predVideoRef.current && rawVideoRef.current) {
+                              rawVideoRef.current.currentTime = predVideoRef.current.currentTime;
+                            }
+                          }}
+                          className="aspect-video w-full"
+                        />
+                      ) : (
+                        <div className="flex aspect-video items-center justify-center text-xs text-slate-500">Select a segmentation video above</div>
+                      )}
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 lg:col-span-4">
+                      <div className="border-b border-slate-800 px-3 py-1.5 text-[11px] font-semibold text-slate-300">RAW UNLABELED (SYNCED)</div>
+                      {cmpRawVideo ? (
+                        <video
+                          ref={rawVideoRef}
+                          controls
+                          src={`/api/v1/media/preview?root_alias=input&relative_path=${encodeURIComponent(cmpRawVideo)}`}
+                          className="aspect-video w-full"
+                        />
+                      ) : (
+                        <div className="flex aspect-video items-center justify-center text-xs text-slate-500">Select a raw video above</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Dual-Folder Extraction Controls */}
+                  <div className="mt-4 grid gap-3 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/80 sm:grid-cols-6">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Prefix</label>
+                      <input type="text" value={cmpPrefix} onChange={(e) => setCmpPrefix(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Raw Output Folder</label>
+                      <input type="text" value={cmpFolder} onChange={(e) => setCmpFolder(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Seg Output Folder</label>
+                      <input type="text" value={cmpPredOutFolder} onChange={(e) => setCmpPredOutFolder(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Failure Reason</label>
+                      <select value={cmpReason} onChange={(e) => setCmpReason(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="missed_object">Missed Object</option>
+                        <option value="false_positive">False Positive</option>
+                        <option value="bad_boundary">Bad Boundary</option>
+                        <option value="wrong_class">Wrong Class</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Format</label>
+                      <select value={cmpFormat} onChange={(e) => setCmpFormat(e.target.value as 'jpg' | 'png' | 'webp')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="jpg">JPG</option><option value="png">PNG</option><option value="webp">WEBP</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        disabled={!cmpRawVideo}
+                        onClick={handleExtractSyncedHardFrame}
+                        className="w-full rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        Extract Synced (E)
+                      </button>
+                    </div>
+                  </div>
+
+                  {cmpExtracted.length > 0 && (
+                    <div className="mt-4 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900">
+                      <div className="mb-1 font-semibold">
+                        Saved {cmpExtracted.length} synced pair(s) to <code className="font-mono">output/{cmpFolder}/</code> &amp; <code className="font-mono">output/{cmpPredOutFolder}/</code>:
+                      </div>
+                      {cmpExtracted.slice(0, 5).map((r) => (
+                        <div key={r.output_filename} className="font-mono text-[11px]">
+                          • {r.output_filename} @ {r.timestamp_seconds}s ({r.failure_reason})
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+              </div>
             )}
 
             {/* IMAGE STUDIO — VISUAL THUMBNAIL GRID + RIGHT INSPECTOR */}
@@ -875,7 +1489,132 @@ export default function App() {
                       >
                         <Play className="h-4 w-4" /> Transform {selectedImages.length} Image{selectedImages.length === 1 ? '' : 's'}
                       </button>
+
+                      {/* V2 Tiling & Seeded Augmentation Quick Actions */}
+                      <div className="border-t border-slate-100 pt-4">
+                        <div className="mb-2 text-xs font-semibold text-slate-700">Tiling &amp; Seeded Augmentation (First Selected)</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={selectedImages.length === 0}
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const r = await api.tileImage({ input_root_alias: imgRoot, relative_path: selectedImages[0], output_relative_dir: 'tiled_output', tile_size: 256, overlap: 32 });
+                                setTileAugMsg(`Created ${r.tile_count} tiles in output/tiled_output/`);
+                              } catch (e) { setError(e instanceof Error ? e.message : 'Tiling failed'); }
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            Tile (256px)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={selectedImages.length === 0}
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const r = await api.augmentImage({ input_root_alias: imgRoot, relative_path: selectedImages[0], output_relative_dir: 'augmented_output', seed: 42, copies: 3 });
+                                setTileAugMsg(`Generated ${r.count} seeded augmentations in output/augmented_output/`);
+                              } catch (e) { setError(e instanceof Error ? e.message : 'Augmentation failed'); }
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            Augment (3x)
+                          </button>
+                        </div>
+                        {tileAugMsg && <div className="mt-2 text-xs font-medium text-emerald-700">{tileAugMsg}</div>}
+                      </div>
                     </div>
+                  </section>
+                </div>
+
+                {/* V2 Dataset Doctor, Visual Similarity Search & SQL Metadata Sink */}
+                <div className="grid gap-6 sm:grid-cols-3">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">3. Dataset Doctor</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Diagnose duplicates, blur, corrupt files, and resolution stats.</p>
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          setDoctorResult(await api.datasetDoctor({ input_root_alias: imgRoot, relative_paths: selectedImages, blur_threshold: qcBlurThreshold }));
+                        } catch (e) { setError(e instanceof Error ? e.message : 'Doctor failed'); }
+                      }}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      Run Dataset Doctor
+                    </button>
+                    {doctorResult && (
+                      <div className="mt-3 space-y-1.5 text-xs">
+                        <div className="font-semibold text-slate-800">Findings: {doctorResult.diagnostics_count}</div>
+                        {doctorResult.diagnostics.map((d) => (
+                          <div key={d.code} className="rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900">
+                            <strong>{d.code}</strong> ({d.count}): {d.remediation}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">4. Visual Similarity Search</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Find top-5 images visually similar to the first image in the loaded folder.</p>
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const r = await api.searchSimilar({ input_root_alias: imgRoot, index_paths: selectedImages, query_relative_path: selectedImages[0], top_k: 5 });
+                          setSearchMatches(r.matches);
+                        } catch (e) { setError(e instanceof Error ? e.message : 'Search failed'); }
+                      }}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Find Similar Images
+                    </button>
+                    {searchMatches.length > 0 && (
+                      <div className="mt-3 space-y-1 font-mono text-[11px] text-slate-700">
+                        {searchMatches.map((m) => (
+                          <div key={m.relative_path} className="flex justify-between">
+                            <span className="truncate">{m.relative_path.split('/').pop()}</span>
+                            <span className="font-bold text-indigo-700">{m.score}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">5. SQL Metadata Export</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Export frame records to portable <code className="font-mono">metadata.sqlite</code> or external SQL URL.</p>
+                    <input
+                      type="text"
+                      value={sqlConnUrl}
+                      onChange={(e) => setSqlConnUrl(e.target.value)}
+                      placeholder="Optional SQL URL (blank = local .sqlite)"
+                      className="mb-2 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const r = await api.sqlExport({
+                            run_name: dsSubdir || 'dataset_export',
+                            output_relative_dir: 'sql_exports',
+                            connection_url: sqlConnUrl.trim() || null,
+                            frame_records: selectedImages.map((p, idx) => ({ source_relative_path: p, output_filename: p.split('/').pop(), sequence_index: idx })),
+                          });
+                          setSqlExportMsg(`Exported ${r.written.frame_records} rows to ${r.target}`);
+                        } catch (e) { setError(e instanceof Error ? e.message : 'SQL export failed'); }
+                      }}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Export to SQL
+                    </button>
+                    {sqlExportMsg && <div className="mt-2 break-all text-[11px] font-medium text-emerald-800">{sqlExportMsg}</div>}
                   </section>
                 </div>
               </div>
@@ -883,68 +1622,223 @@ export default function App() {
 
             {/* DATASET & QC */}
             {tab === 'dataset' && (
-              <div className="grid gap-6 sm:grid-cols-2">
-                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-                  <h2 className="text-sm font-semibold text-slate-900">Source-Grouped Split (70 / 20 / 10)</h2>
-                  <p className="mt-1 mb-4 text-xs text-slate-500">Zero-copy manifest split on {selectedImages.length} images from <code className="font-mono">{imgRoot}</code>.</p>
-                  <div className="flex gap-2">
-                    <input type="text" value={splitOutDir} onChange={(e) => setSplitOutDir(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
+              <div className="space-y-6">
+                {/* Data Folder Selector */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Source Root</label>
+                      <select value={imgRoot} onChange={(e) => setImgRoot(e.target.value as 'output' | 'input')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium">
+                        <option value="output">output</option>
+                        <option value="input">input</option>
+                      </select>
+                    </div>
+                    <div className="flex-1 min-w-[200px]">
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Dataset Folder Path (under {imgRoot}/)</label>
+                      <input type="text" value={dsSubdir} onChange={(e) => setDsSubdir(e.target.value)} placeholder="Leave empty for all, or e.g. dataset_run_01" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                    </div>
+                    <button
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const res = await fetch(`/api/v1/images?root_alias=${imgRoot}&relative_dir=${encodeURIComponent(dsSubdir.trim())}`).then((r) => r.json());
+                          setImageEntries(res.items || []);
+                          setSelectedImages((res.items || []).map((i: MediaEntry) => i.relative_path));
+                        } catch (e) { setError(e instanceof Error ? e.message : 'Scan failed'); }
+                      }}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Load Folder ({selectedImages.length} images)
+                    </button>
+                  </div>
+                </section>
+
+                <div className="grid gap-6 sm:grid-cols-2">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">1. Dataset Split Configuration</h2>
+                    <p className="mt-1 mb-4 text-xs text-slate-500">Customize train/val/test ratios, seed, and source-group isolation.</p>
+                    <div className="grid grid-cols-3 gap-2 mb-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Train Ratio</label>
+                        <input type="number" step="0.05" min="0" max="1" value={splitTrain} onChange={(e) => setSplitTrain(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Val Ratio</label>
+                        <input type="number" step="0.05" min="0" max="1" value={splitVal} onChange={(e) => setSplitVal(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Test Ratio</label>
+                        <input type="number" step="0.05" min="0" max="1" value={splitTest} onChange={(e) => setSplitTest(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 mb-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Random Seed</label>
+                        <input type="number" value={splitSeed} onChange={(e) => setSplitSeed(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                      </div>
+                      <label className="flex items-end gap-2 pb-1.5 text-xs font-medium text-slate-700">
+                        <input type="checkbox" checked={splitGroupBySource} onChange={(e) => setSplitGroupBySource(e.target.checked)} className="rounded" />
+                        Group by Source Video
+                      </label>
+                    </div>
+                    <div className="flex gap-2">
+                      <input type="text" value={splitOutDir} onChange={(e) => setSplitOutDir(e.target.value)} placeholder="Output folder" className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      <button
+                        disabled={selectedImages.length === 0}
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            setSplitResult(await api.datasetSplit({ input_root_alias: imgRoot, output_root_alias: 'output', output_relative_dir: splitOutDir, relative_paths: selectedImages, train_ratio: splitTrain, val_ratio: splitVal, test_ratio: splitTest, seed: splitSeed, group_by_source: splitGroupBySource }));
+                          } catch (e) { setError(e instanceof Error ? e.message : 'Split failed'); }
+                        }}
+                        className="shrink-0 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Generate Split
+                      </button>
+                    </div>
+                    {splitResult && (
+                      <div className="mt-4 grid grid-cols-3 gap-2">
+                        {(['train', 'val', 'test'] as const).map((k) => (
+                          <div key={k} className="rounded-xl bg-emerald-50 p-3 text-center ring-1 ring-emerald-200">
+                            <div className="text-[11px] font-semibold text-emerald-700 uppercase">{k}</div>
+                            <div className="text-lg font-bold text-emerald-900 tabular-nums">{splitResult.counts[k]}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">2. Dataset Quality Control (QC)</h2>
+                    <p className="mt-1 mb-4 text-xs text-slate-500">Configure sharpness threshold and report output directory.</p>
+                    <div className="grid grid-cols-2 gap-3 mb-4">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Blur / Sharpness Threshold</label>
+                        <input type="number" step="1" min="0" value={qcBlurThreshold} onChange={(e) => setQcBlurThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Save Report Folder (output/)</label>
+                        <input type="text" value={qcReportDir} onChange={(e) => setQcReportDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+                      </div>
+                    </div>
                     <button
                       disabled={selectedImages.length === 0}
                       onClick={async () => {
                         setError(null);
                         try {
-                          setSplitResult(await api.datasetSplit({ input_root_alias: imgRoot, output_root_alias: 'output', output_relative_dir: splitOutDir, relative_paths: selectedImages, train_ratio: 0.7, val_ratio: 0.2, test_ratio: 0.1, seed: 42, group_by_source: true }));
-                        } catch (e) { setError(e instanceof Error ? e.message : 'Split failed'); }
+                          setQcResult(await api.datasetQC({ input_root_alias: imgRoot, relative_paths: selectedImages, blur_threshold: qcBlurThreshold, save_report_dir: qcReportDir.trim() || 'qc_report_latest' }));
+                        } catch (e) { setError(e instanceof Error ? e.message : 'QC failed'); }
                       }}
-                      className="shrink-0 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      className="rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                     >
-                      Generate Split
+                      Run Full QC Scan ({selectedImages.length} images)
                     </button>
-                  </div>
-                  {splitResult && (
-                    <div className="mt-4 grid grid-cols-3 gap-2">
-                      {(['train', 'val', 'test'] as const).map((k) => (
-                        <div key={k} className="rounded-xl bg-emerald-50 p-3 text-center ring-1 ring-emerald-200">
-                          <div className="text-[11px] font-semibold text-emerald-700 uppercase">{k}</div>
-                          <div className="text-lg font-bold text-emerald-900 tabular-nums">{splitResult.counts[k]}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
+                    {qcResult && (
+                      <div className="mt-4 grid grid-cols-4 gap-2">
+                        {[
+                          ['OK', qcResult.summary.ok_count, 'bg-emerald-50 text-emerald-900'],
+                          ['Dupes', qcResult.summary.duplicate_count, 'bg-amber-50 text-amber-900'],
+                          ['Blurry', qcResult.summary.blurry_count, 'bg-orange-50 text-orange-900'],
+                          ['Corrupt', qcResult.summary.corrupt_count, 'bg-rose-50 text-rose-900'],
+                        ].map(([label, val, cls]) => (
+                          <div key={label as string} className={`rounded-xl p-3 text-center ${cls}`}>
+                            <div className="text-[11px] font-semibold uppercase">{label}</div>
+                            <div className="text-lg font-bold tabular-nums">{val}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
 
-                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-                  <h2 className="text-sm font-semibold text-slate-900">Dataset Quality Control (QC)</h2>
-                  <p className="mt-1 mb-4 text-xs text-slate-500">Detects unreadable files, exact SHA-256 duplicates, and low-sharpness frames.</p>
-                  <button
-                    disabled={selectedImages.length === 0}
-                    onClick={async () => {
-                      setError(null);
-                      try {
-                        setQcResult(await api.datasetQC({ input_root_alias: imgRoot, relative_paths: selectedImages, blur_threshold: 15.0, save_report_dir: 'qc_report_latest' }));
-                      } catch (e) { setError(e instanceof Error ? e.message : 'QC failed'); }
-                    }}
-                    className="rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    Run Full QC Scan
-                  </button>
-                  {qcResult && (
-                    <div className="mt-4 grid grid-cols-4 gap-2">
-                      {[
-                        ['OK', qcResult.summary.ok_count, 'bg-emerald-50 text-emerald-900'],
-                        ['Dupes', qcResult.summary.duplicate_count, 'bg-amber-50 text-amber-900'],
-                        ['Blurry', qcResult.summary.blurry_count, 'bg-orange-50 text-orange-900'],
-                        ['Corrupt', qcResult.summary.corrupt_count, 'bg-rose-50 text-rose-900'],
-                      ].map(([label, val, cls]) => (
-                        <div key={label as string} className={`rounded-xl p-3 text-center ${cls}`}>
-                          <div className="text-[11px] font-semibold uppercase">{label}</div>
-                          <div className="text-lg font-bold tabular-nums">{val}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
+                {/* V2 Dataset Doctor, Visual Similarity Search & SQL Metadata Sink */}
+                <div className="grid gap-6 sm:grid-cols-3">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">3. Dataset Doctor</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Diagnose duplicates, blur, corrupt files, and resolution stats.</p>
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          setDoctorResult(await api.datasetDoctor({ input_root_alias: imgRoot, relative_paths: selectedImages, blur_threshold: qcBlurThreshold }));
+                        } catch (e) { setError(e instanceof Error ? e.message : 'Doctor failed'); }
+                      }}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      Run Dataset Doctor
+                    </button>
+                    {doctorResult && (
+                      <div className="mt-3 space-y-1.5 text-xs">
+                        <div className="font-semibold text-slate-800">Findings: {doctorResult.diagnostics_count}</div>
+                        {doctorResult.diagnostics.map((d) => (
+                          <div key={d.code} className="rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900">
+                            <strong>{d.code}</strong> ({d.count}): {d.remediation}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">4. Visual Similarity Search</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Find top-5 images visually similar to the first image in the loaded folder.</p>
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const r = await api.searchSimilar({ input_root_alias: imgRoot, index_paths: selectedImages, query_relative_path: selectedImages[0], top_k: 5 });
+                          setSearchMatches(r.matches);
+                        } catch (e) { setError(e instanceof Error ? e.message : 'Search failed'); }
+                      }}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Find Similar Images
+                    </button>
+                    {searchMatches.length > 0 && (
+                      <div className="mt-3 space-y-1 font-mono text-[11px] text-slate-700">
+                        {searchMatches.map((m) => (
+                          <div key={m.relative_path} className="flex justify-between">
+                            <span className="truncate">{m.relative_path.split('/').pop()}</span>
+                            <span className="font-bold text-indigo-700">{m.score}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="text-sm font-semibold text-slate-900">5. SQL Metadata Export</h2>
+                    <p className="mt-1 mb-3 text-xs text-slate-500">Export frame records to portable <code className="font-mono">metadata.sqlite</code> or external SQL URL.</p>
+                    <input
+                      type="text"
+                      value={sqlConnUrl}
+                      onChange={(e) => setSqlConnUrl(e.target.value)}
+                      placeholder="Optional SQL URL (blank = local .sqlite)"
+                      className="mb-2 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                    <button
+                      disabled={selectedImages.length === 0}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const r = await api.sqlExport({
+                            run_name: dsSubdir || 'dataset_export',
+                            output_relative_dir: 'sql_exports',
+                            connection_url: sqlConnUrl.trim() || null,
+                            frame_records: selectedImages.map((p, idx) => ({ source_relative_path: p, output_filename: p.split('/').pop(), sequence_index: idx })),
+                          });
+                          setSqlExportMsg(`Exported ${r.written.frame_records} rows to ${r.target}`);
+                        } catch (e) { setError(e instanceof Error ? e.message : 'SQL export failed'); }
+                      }}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Export to SQL
+                    </button>
+                    {sqlExportMsg && <div className="mt-2 break-all text-[11px] font-medium text-emerald-800">{sqlExportMsg}</div>}
+                  </section>
+                </div>
               </div>
             )}
 
@@ -952,24 +1846,129 @@ export default function App() {
             {tab === 'pipelines' && (
               <div className="space-y-6">
                 <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-                  <h2 className="text-sm font-semibold text-slate-900">4-Stage Sequential Pipeline</h2>
-                  <p className="mt-1 mb-4 text-xs text-slate-500">Extract Frames → Letterbox 640×640 → Dataset QC → Source-Grouped Split</p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input type="text" value={pipeOutDir} onChange={(e) => setPipeOutDir(e.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
-                    <button
-                      disabled={pipeRunning || !selected[0]}
-                      onClick={async () => {
-                        setPipeRunning(true);
-                        setError(null);
-                        try {
-                          setPipeResult(await api.runPipeline({ name: 'industrial_prep_v1', input_root_alias: 'input', source_video_path: selected[0], output_root_alias: 'output', output_relative_dir: pipeOutDir, stages: [{ operation: 'video.extract', params: { mode: 'every_nth', every_nth: 10 } }, { operation: 'image.transform', params: { resize_mode: 'letterbox', width: 640, height: 640 } }, { operation: 'dataset.qc', params: { blur_threshold: 15.0 } }, { operation: 'dataset.split', params: { train_ratio: 0.7, val_ratio: 0.2, test_ratio: 0.1 } }] }));
-                        } catch (e) { setError(e instanceof Error ? e.message : 'Pipeline failed'); } finally { setPipeRunning(false); }
-                      }}
-                      className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                    >
-                      <Play className="h-4 w-4" /> {pipeRunning ? 'Running Pipeline...' : 'Run 4-Stage Pipeline'}
+                  <h2 className="text-sm font-semibold text-slate-900">Configurable Sequential Pipeline Runner</h2>
+                  <p className="mt-1 mb-4 text-xs text-slate-500">Choose your input video path, toggle stages on/off, and customize every parameter.</p>
+
+                  <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                    <button type="button" onClick={() => setPipeInputMode('single')} className={`rounded-md px-3 py-1 font-semibold ${pipeInputMode === 'single' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'}`}>
+                      Single Video
+                    </button>
+                    <button type="button" onClick={() => setPipeInputMode('folder')} className={`rounded-md px-3 py-1 font-semibold ${pipeInputMode === 'folder' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600'}`}>
+                      Entire Folder of Videos
                     </button>
                   </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3 mb-4">
+                    <div>
+                      {pipeInputMode === 'single' ? (
+                        <>
+                          <label className="mb-1 block text-xs font-semibold text-slate-700">Input Video Path (under input/)</label>
+                          <input type="text" value={pipeVideoPath || selected[0] || ''} onChange={(e) => setPipeVideoPath(e.target.value)} placeholder="e.g. sample_10s_30fps.mp4" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                        </>
+                      ) : (
+                        <>
+                          <label className="mb-1 block text-xs font-semibold text-slate-700">Input Videos Folder (under input/)</label>
+                          <input type="text" value={pipeFolderPath} onChange={(e) => setPipeFolderPath(e.target.value)} placeholder="Leave empty for all, or e.g. uploads" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                        </>
+                      )}
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Extract Every Nth Frame</label>
+                      <input type="number" min="1" value={pipeEveryNth} onChange={(e) => setPipeEveryNth(Math.max(1, Number(e.target.value)))} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Output Folder (under output/)</label>
+                      <input type="text" value={pipeOutDir} onChange={(e) => setPipeOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                    </div>
+                  </div>
+
+                  {/* Stage Toggles & Parameters */}
+                  <div className="grid gap-3 sm:grid-cols-3 mb-5">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                      <label className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-900">
+                        <input type="checkbox" checked={pipeEnableTransform} onChange={(e) => setPipeEnableTransform(e.target.checked)} className="rounded" />
+                        Stage 2: Resize / Crop Transform
+                      </label>
+                      {pipeEnableTransform && (
+                        <div className="space-y-2">
+                          <select value={pipeResizeMode} onChange={(e) => setPipeResizeMode(e.target.value as 'letterbox' | 'fit' | 'exact')} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+                            <option value="letterbox">Letterbox</option>
+                            <option value="fit">Fit (Keep Aspect)</option>
+                            <option value="exact">Exact</option>
+                          </select>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input type="number" value={pipeWidth} onChange={(e) => setPipeWidth(Number(e.target.value))} placeholder="Width" className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs" />
+                            <input type="number" value={pipeHeight} onChange={(e) => setPipeHeight(Number(e.target.value))} placeholder="Height" className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs" />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                      <label className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-900">
+                        <input type="checkbox" checked={pipeEnableQC} onChange={(e) => setPipeEnableQC(e.target.checked)} className="rounded" />
+                        Stage 3: Dataset QC
+                      </label>
+                      {pipeEnableQC && (
+                        <div>
+                          <label className="mb-1 block text-[11px] text-slate-600">Blur Threshold</label>
+                          <input type="number" value={pipeBlurThreshold} onChange={(e) => setPipeBlurThreshold(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs" />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                      <label className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-900">
+                        <input type="checkbox" checked={pipeEnableSplit} onChange={(e) => setPipeEnableSplit(e.target.checked)} className="rounded" />
+                        Stage 4: Train / Val / Test Split
+                      </label>
+                      {pipeEnableSplit && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <input type="number" step="0.05" value={pipeTrain} onChange={(e) => setPipeTrain(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-xs" title="Train" />
+                          <input type="number" step="0.05" value={pipeVal} onChange={(e) => setPipeVal(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-xs" title="Val" />
+                          <input type="number" step="0.05" value={pipeTest} onChange={(e) => setPipeTest(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-xs" title="Test" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={pipeRunning || (pipeInputMode === 'single' && !(pipeVideoPath || selected[0]))}
+                    onClick={async () => {
+                      setPipeRunning(true);
+                      setError(null);
+                      const stages: { operation: string; params: Record<string, unknown> }[] = [
+                        { operation: 'video.extract', params: { mode: 'every_nth', every_nth: pipeEveryNth } },
+                      ];
+                      if (pipeEnableTransform) {
+                        stages.push({ operation: 'image.transform', params: { resize_mode: pipeResizeMode, width: pipeWidth, height: pipeHeight } });
+                      }
+                      if (pipeEnableQC) {
+                        stages.push({ operation: 'dataset.qc', params: { blur_threshold: pipeBlurThreshold } });
+                      }
+                      if (pipeEnableSplit) {
+                        stages.push({ operation: 'dataset.split', params: { train_ratio: pipeTrain, val_ratio: pipeVal, test_ratio: pipeTest } });
+                      }
+                      try {
+                        const body: Record<string, unknown> = {
+                          name: 'custom_pipeline',
+                          input_root_alias: 'input',
+                          output_root_alias: 'output',
+                          output_relative_dir: pipeOutDir.trim() || 'pipeline_run_01',
+                          stages,
+                        };
+                        if (pipeInputMode === 'folder') {
+                          body.source_folder = pipeFolderPath.trim();
+                        } else {
+                          body.source_video_path = (pipeVideoPath || selected[0]).trim();
+                        }
+                        setPipeResult(await api.runPipeline(body));
+                      } catch (e) { setError(e instanceof Error ? e.message : 'Pipeline failed'); } finally { setPipeRunning(false); }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Play className="h-4 w-4" /> {pipeRunning ? 'Running Pipeline...' : pipeInputMode === 'folder' ? 'Run Pipeline on All Videos in Folder' : 'Run Configured Pipeline'}
+                  </button>
                   {pipeResult && (
                     <div className="mt-5 grid gap-3 sm:grid-cols-4">
                       {pipeResult.stages.map((s) => (
@@ -1045,47 +2044,2033 @@ export default function App() {
                   ))}
                 </div>
                 <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-                  <div className="mb-4 flex items-center justify-between">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-sm font-semibold text-slate-900">Label Studio Prediction Export</h2>
-                      <p className="text-xs text-slate-500">Generates normalized [0, 100] polygonlabels JSON compatible with Label Studio import.</p>
+                      <h2 className="text-sm font-semibold text-slate-900">Automatic SAM 2 Segmentation &amp; Polygon Control</h2>
+                      <p className="text-xs text-slate-500">
+                        Run SAM 2 on <strong>{selectedImages.length}</strong> selected images from <code className="font-mono">{imgRoot}/</code> and export simplified Label Studio polygon labels. Place or upload SAM 2 weights into <code className="font-mono">./models/</code>.
+                      </p>
                     </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+                      {infUploadingModel ? 'Uploading SAM 2 Weight...' : 'Upload SAM 2 Weight (./models/)'}
+                      <input
+                        type="file"
+                        accept=".pt,.pth,.safetensors,.onnx"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setInfUploadingModel(true);
+                          setError(null);
+                          try {
+                            await api.uploadInferenceModel(file);
+                            api.models().then((m) => setModels(m.models)).catch(() => {});
+                          } catch (err) {
+                            setError(String(err));
+                          } finally {
+                            setInfUploadingModel(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {/* Video Source Picker & Quick Upload inside Segmentation */}
+                  <div className="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Select Video (from Video Studio / input/)</label>
+                      <select
+                        value={samVideoPath || (sources[0]?.relative_path ?? '')}
+                        onChange={(e) => setSamVideoPath(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      >
+                        {sources.length === 0 && <option value="">No videos uploaded yet</option>}
+                        {sources.map((s) => (
+                          <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Sample Every Nth Frame</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={samVideoEveryNth}
+                        onChange={(e) => setSamVideoEveryNth(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                        {uploadingVideo ? 'Uploading...' : 'Upload Video'}
+                        <input
+                          type="file"
+                          accept="video/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setUploadingVideo(true);
+                            setError(null);
+                            try {
+                              const up = await api.uploadVideo(file);
+                              const list = await api.sources(sourceSubdir);
+                              setSources(list.items);
+                              setSamVideoPath(up.relative_path);
+                            } catch (err) {
+                              setError(String(err));
+                            } finally {
+                              setUploadingVideo(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        disabled={samExtractingVideo || !(samVideoPath || sources[0]?.relative_path)}
+                        onClick={() => {
+                          const targetVid = samVideoPath || sources[0]?.relative_path;
+                          if (targetVid) extractAndSelectFrames(targetVid, 'sam2_frames', 'sam');
+                        }}
+                        className="flex-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {samExtractingVideo ? 'Extracting...' : 'Load Frames'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-5 mb-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Segmentation Model</label>
+                      <select value={samModelChoice} onChange={(e) => setSamModelChoice(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="sam2-hiera-large">SAM 2 (Hiera Large · Default)</option>
+                        <option value="sam3-text">SAM 3 (Text / Exemplar)</option>
+                        <option value="dinov2-sam2">DINOv2 + SAM 2 (Few-Shot)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Class Label</label>
+                      <input type="text" value={samLabel} onChange={(e) => setSamLabel(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Polygons / Image</label>
+                      <input type="number" min={1} max={200} value={samMaxPolygons} onChange={(e) => setSamMaxPolygons(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Points / Polygon</label>
+                      <input type="number" min={3} max={256} value={samMaxPoints} onChange={(e) => setSamMaxPoints(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/)</label>
+                      <input type="text" value={samOutDir} onChange={(e) => setSamOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 mb-4">
+                    <button
+                      disabled={samRunning || selectedImages.length === 0}
+                      onClick={async () => {
+                        setSamRunning(true);
+                        setSamStatus(null);
+                        setError(null);
+                        try {
+                          const res = await api.runSam2Predict({
+                            input_root_alias: imgRoot,
+                            relative_paths: selectedImages.slice(0, 10),
+                            output_relative_dir: samOutDir.trim() || 'sam2_polygons',
+                            label: samLabel.trim() || 'Object',
+                            max_polygons: samMaxPolygons,
+                            max_points_per_polygon: samMaxPoints,
+                          });
+                          setSamOverlays(res.overlay_relative_paths || []);
+                          setLsExportPreview(JSON.stringify(res.label_studio_json, null, 2));
+                          setSamStatus(`Finished — segmented ${res.images_processed} image(s) and saved overlays + polygon labels.`);
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'SAM 2 prediction failed');
+                        } finally {
+                          setSamRunning(false);
+                        }
+                      }}
+                      className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {samRunning ? 'Running SAM 2...' : 'Run Automatic SAM 2 Segmentation'}
+                    </button>
                     <button
                       onClick={async () => {
                         const res = await api.exportLabelStudio({
                           model_version: 'sam2-hiera-large',
-                          tasks: [{ image_url: '/data/local-files/?d=output/sample.jpg', original_width: 640, original_height: 360, predictions: [{ label: 'Object', points_xy: [[64, 36], [320, 36], [320, 180], [64, 180]], score: 0.94 }] }],
+                          tasks: [{ image_url: '/data/local-files/?d=output/sample.jpg', original_width: 640, original_height: 360, predictions: [{ label: samLabel || 'Object', points_xy: [[64, 36], [320, 36], [320, 180], [64, 180]], score: 0.94 }] }],
                         });
                         setLsExportPreview(JSON.stringify(res.label_studio_json, null, 2));
                       }}
-                      className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
                       Generate Sample Export
                     </button>
                   </div>
+                  {samStatus && (
+                    <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>{samStatus}</span>
+                    </div>
+                  )}
+                  {samOverlays.length > 0 && (
+                    <div className="mb-4">
+                      <div className="mb-2 text-xs font-semibold text-slate-700">Saved Segmented Overlay Frames ({samOverlays.length})</div>
+                      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                        {samOverlays.map((ov) => (
+                          <div key={ov} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                            <img
+                              src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(ov)}`}
+                              alt={ov}
+                              className="aspect-video w-full object-cover"
+                            />
+                            <div className="truncate px-2 py-1 font-mono text-[10px] text-slate-600">{ov}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {lsExportPreview && <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-emerald-300">{lsExportPreview}</pre>}
                 </section>
               </div>
             )}
 
-            {/* CONVERSION STUDIO */}
-            {tab === 'conversion' && (
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
-                <h2 className="mb-4 text-sm font-semibold text-slate-900">Runtime Conversion Capabilities</h2>
-                {convCaps && (
-                  <div className="grid gap-3 sm:grid-cols-5">
-                    {Object.entries(convCaps).map(([k, v]) => (
-                      <div key={k} className={`rounded-xl border p-4 text-center ${v ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'}`}>
-                        <div className="text-xs font-bold text-slate-700">{k.replace('_available', '').toUpperCase()}</div>
-                        <div className={`mt-1 text-xs font-semibold ${v ? 'text-emerald-700' : 'text-slate-400'}`}>{v ? 'Installed' : 'Not Installed'}</div>
+            {/* LIVE VIDEO INFERENCE & MLFLOW-STYLE METRICS STUDIO (VO-049) */}
+            {tab === 'live_inference' && (
+              <div className="space-y-6">
+                {/* Launcher Card */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Run Video Inference Session</h2>
+                      <p className="text-xs text-slate-500">
+                        Upload or select any vision model (`.onnx`, `.pt`, `.pth`, `.jit`, `.torchscript`, `.safetensors`, `.tflite`, `.gguf`, `.engine`, `.bin`) across Detection, Segmentation, OCR, VLM, Classification, or Depth.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+                        {infUploadingModel ? 'Uploading Model...' : 'Upload Model Weight'}
+                        <input
+                          type="file"
+                          accept=".onnx,.pt,.pth,.safetensors,.torchscript,.jit,.engine,.plan,.tflite,.mlpackage,.mlmodel,.gguf,.bin,.h5,.pb"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setInfUploadingModel(true);
+                            setError(null);
+                            try {
+                              const uploaded = await api.uploadInferenceModel(file);
+                              const list = await api.inferenceModels();
+                              setInfModels(list.models);
+                              setInfSelectedModel(uploaded.name);
+                            } catch (err) {
+                              setError(String(err));
+                            } finally {
+                              setInfUploadingModel(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50">
+                        {infUploadingConfig ? 'Uploading Config...' : 'Upload Config (YAML/JSON)'}
+                        <input
+                          type="file"
+                          accept=".yaml,.yml,.json,.toml,.cfg,.ini"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setInfUploadingConfig(true);
+                            setError(null);
+                            try {
+                              const uploaded = await api.uploadInferenceConfig(file);
+                              const list = await api.inferenceModels();
+                              setInfModels(list.models);
+                              setInfConfigs(list.configs || []);
+                              setInfSelectedConfig(uploaded.name);
+                            } catch (err) {
+                              setError(String(err));
+                            } finally {
+                              setInfUploadingConfig(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        onClick={() => {
+                          api.inferenceModels().then((r) => {
+                            setInfModels(r.models);
+                            setInfConfigs(r.configs || []);
+                          }).catch(() => {});
+                          api.inferenceRuns().then((r) => setInfRuns(r.runs)).catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Model Weight (./models/)</label>
+                      <select
+                        value={infSelectedModel}
+                        onChange={(e) => setInfSelectedModel(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      >
+                        <option value="builtin_telemetry_probe">builtin_telemetry_probe (Built-in Telemetry)</option>
+                        {infModels.map((m) => (
+                          <option key={m.name} value={m.name}>
+                            {m.name} ({m.size_mb} MB · {m.format})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Model Type / Task</label>
+                      <select
+                        value={infModelTask}
+                        onChange={(e) => setInfModelTask(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      >
+                        <option value="detection">Object Detection</option>
+                        <option value="segmentation">Segmentation</option>
+                        <option value="classification">Classification</option>
+                        <option value="ocr">OCR (Text Recognition)</option>
+                        <option value="vlm">Vision-Language Model (VLM)</option>
+                        <option value="depth">Depth Estimation</option>
+                        <option value="custom">Custom Vision Model</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-700">Input Source</label>
+                        <div className="flex gap-1 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setInfInputMode('single')}
+                            className={`rounded px-1.5 py-0.5 font-semibold ${infInputMode === 'single' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+                          >
+                            Video
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInfInputMode('folder')}
+                            className={`rounded px-1.5 py-0.5 font-semibold ${infInputMode === 'folder' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+                          >
+                            Folder
+                          </button>
+                        </div>
                       </div>
-                    ))}
+                      {infInputMode === 'single' ? (
+                        <select
+                          value={infSelectedVideo}
+                          onChange={(e) => setInfSelectedVideo(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        >
+                          {sources.length === 0 && <option value="">No videos in input/</option>}
+                          {sources.map((s) => (
+                            <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          value={infVideoFolder}
+                          onChange={(e) => setInfVideoFolder(e.target.value)}
+                          placeholder="e.g., uploads"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Config File (Optional · YAML/JSON)</label>
+                      <select
+                        value={infSelectedConfig}
+                        onChange={(e) => setInfSelectedConfig(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      >
+                        <option value="">None (Use Default / UI Settings)</option>
+                        {infConfigs.map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.name} ({c.format})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Run Name (MLflow-style)</label>
+                      <input
+                        value={infRunName}
+                        onChange={(e) => setInfRunName(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                        placeholder="eval-run-01"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Output Folder (output/)</label>
+                      <input
+                        value={infOutputDir}
+                        onChange={(e) => setInfOutputDir(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900"
+                        placeholder="inference_runs"
+                      />
+                    </div>
+                    <div className="flex items-end text-[11px] text-slate-500">
+                      {infSelectedConfig
+                        ? `Active config '${infSelectedConfig}' overrides matching keys (conf, classes, imgsz, boxes, masks, auto_resize).`
+                        : 'No config selected — running with default / UI settings below.'}
+                    </div>
+                  </div>
+
+                  {(infModelTask === 'vlm' || infModelTask === 'ocr') && (
+                    <div className="mt-4">
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        {infModelTask === 'vlm' ? 'VLM Prompt / Instruction' : 'OCR Target / Language Hint (Optional)'}
+                      </label>
+                      <input
+                        value={infPrompt}
+                        onChange={(e) => setInfPrompt(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                        placeholder={infModelTask === 'vlm' ? 'e.g., Describe safety hazards or count objects in this frame' : 'e.g., Extract license plates or serial numbers'}
+                      />
+                    </div>
+                  )}
+
+                  {/* Model Input Size & Auto-Resize Policy */}
+                  <div className="mt-4 grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Model Input Width (px)</label>
+                      <input
+                        type="number"
+                        min={16}
+                        placeholder="Auto (Native)"
+                        value={infInputWidth}
+                        onChange={(e) => setInfInputWidth(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Model Input Height (px)</label>
+                      <input
+                        type="number"
+                        min={16}
+                        placeholder="Auto (Native)"
+                        value={infInputHeight}
+                        onChange={(e) => setInfInputHeight(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div className="flex flex-col justify-center">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={infAutoResize}
+                          onChange={(e) => setInfAutoResize(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                        />
+                        Auto-Resize Video to Input Size
+                      </label>
+                      <span className="mt-1 text-[11px] text-slate-500">
+                        {infAutoResize
+                          ? 'Mismatched videos will be resized automatically.'
+                          : 'Strict mode: rejects videos whose resolution differs.'}
+                      </span>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Resize Mode</label>
+                      <select
+                        disabled={!infAutoResize}
+                        value={infResizeMode}
+                        onChange={(e) => setInfResizeMode(e.target.value as 'letterbox' | 'stretch')}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 disabled:opacity-50"
+                      >
+                        <option value="letterbox">Letterbox (Preserve Aspect)</option>
+                        <option value="stretch">Stretch (Exact W×H)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid gap-4 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Every Nth Frame</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={infEveryNth}
+                        onChange={(e) => setInfEveryNth(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Confidence Threshold</label>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0}
+                        max={1}
+                        value={infConfThreshold}
+                        onChange={(e) => setInfConfThreshold(Number(e.target.value))}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Max Frames</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={infMaxFrames}
+                        onChange={(e) => setInfMaxFrames(Math.max(1, Number(e.target.value)))}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        disabled={infRunning || (infInputMode === 'single' ? !infSelectedVideo : !infVideoFolder.trim())}
+                        onClick={async () => {
+                          setInfRunning(true);
+                          setError(null);
+                          try {
+                            const res = await api.runInference({
+                              video_relative_path: infInputMode === 'single' ? infSelectedVideo : undefined,
+                              video_folder_relative_path: infInputMode === 'folder' ? infVideoFolder.trim() : undefined,
+                              model_name: infSelectedModel,
+                              config_name: infSelectedConfig || null,
+                              output_relative_dir: infOutputDir.trim() || 'inference_runs',
+                              run_name: infRunName || 'inference-run',
+                              model_task: infModelTask,
+                              prompt: infPrompt || undefined,
+                              every_nth: infEveryNth,
+                              conf_threshold: infConfThreshold,
+                              max_frames: infMaxFrames,
+                              input_width: infInputWidth ? Number(infInputWidth) : null,
+                              input_height: infInputHeight ? Number(infInputHeight) : null,
+                              auto_resize: infAutoResize,
+                              resize_mode: infResizeMode,
+                            });
+                            setInfActiveRun(res.run);
+                            const all = await api.inferenceRuns();
+                            setInfRuns(all.runs);
+                          } catch (err) {
+                            setError(String(err));
+                          } finally {
+                            setInfRunning(false);
+                          }
+                        }}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        <Play className="h-3.5 w-3.5" /> {infRunning ? 'Running Inference...' : 'Run Live Inference'}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Active Run Telemetry: Video + KPIs + SVG Charts + Exports */}
+                {infActiveRun && (
+                  <div className="space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3 shadow-2xs">
+                      <div className="text-xs font-semibold text-slate-800">
+                        Active Run: <span className="font-mono text-indigo-700">{infActiveRun.run_name || infActiveRun.run_id}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={`/api/v1/inference/runs/${encodeURIComponent(infActiveRun.run_id)}/export?fmt=csv`}
+                          download
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Export CSV
+                        </a>
+                        <a
+                          href={`/api/v1/inference/runs/${encodeURIComponent(infActiveRun.run_id)}/export?fmt=json`}
+                          download
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Export JSON
+                        </a>
+                        <a
+                          href={`/api/v1/inference/runs/${encodeURIComponent(infActiveRun.run_id)}/export?fmt=html`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          <Activity className="h-3.5 w-3.5" /> Open Interactive Plotly Dashboard
+                        </a>
+                      </div>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-4">
+                      {[
+                        { label: 'Mean Latency', value: `${infActiveRun.metrics.mean_latency_ms} ms`, sub: `${infActiveRun.model_name} (${infActiveRun.model_task || 'detection'})` },
+                        { label: 'P95 Latency', value: `${infActiveRun.metrics.p95_latency_ms} ms`, sub: `${infActiveRun.metrics.frames_evaluated} frames evaluated` },
+                        { label: 'Mean Throughput', value: `${infActiveRun.metrics.mean_fps} FPS`, sub: infActiveRun.params?.auto_resized ? `Resized: ${String(infActiveRun.params.native_resolution)} → ${String(infActiveRun.params.effective_resolution)}` : `Native: ${String(infActiveRun.params?.native_resolution || 'auto')}` },
+                        { label: 'Total Detections', value: String(infActiveRun.metrics.total_detections), sub: `Mean conf: ${infActiveRun.metrics.mean_confidence}` },
+                      ].map((kpi) => (
+                        <div key={kpi.label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                          <div className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{kpi.label}</div>
+                          <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{kpi.value}</div>
+                          <div className="mt-1 truncate text-xs text-slate-500">{kpi.sub}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid gap-6 lg:grid-cols-2">
+                      {/* Video Playback */}
+                      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-slate-900 uppercase">
+                            {infActiveRun.annotated_video_relative_path ? 'Annotated Predictions (Boxes + Masks)' : 'Evaluated Video Playback'}
+                          </h3>
+                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                            {infActiveRun.runtime_backend || 'telemetry_probe'}
+                          </span>
+                        </div>
+                        <video
+                          key={infActiveRun.annotated_video_relative_path || infActiveRun.video_relative_path}
+                          src={
+                            infActiveRun.annotated_video_relative_path
+                              ? `/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(infActiveRun.annotated_video_relative_path)}`
+                              : `/api/v1/media/preview?root_alias=input&relative_path=${encodeURIComponent(infActiveRun.video_relative_path)}`
+                          }
+                          controls
+                          className="aspect-video w-full rounded-xl bg-black"
+                        />
+                        {infActiveRun.class_counts && Object.keys(infActiveRun.class_counts).length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {Object.entries(infActiveRun.class_counts).map(([cls, cnt]) => (
+                              <span key={cls} className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20">
+                                {cls}: {cnt}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* Per-Frame SVG Charts */}
+                      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                        <div>
+                          <div className="mb-2 flex items-center justify-between">
+                            <h3 className="text-xs font-semibold text-slate-900 uppercase">Per-Frame Latency (ms)</h3>
+                            <span className="text-[11px] text-slate-500">Lower is faster</span>
+                          </div>
+                          {(() => {
+                            const pts = infActiveRun.series || [];
+                            const maxLat = Math.max(1, ...pts.map((p) => p.latency_ms));
+                            const poly = pts
+                              .map((p, i) => {
+                                const x = pts.length > 1 ? (i / (pts.length - 1)) * 380 + 10 : 200;
+                                const y = 90 - (p.latency_ms / maxLat) * 75;
+                                return `${x.toFixed(1)},${y.toFixed(1)}`;
+                              })
+                              .join(' ');
+                            return (
+                              <svg viewBox="0 0 400 100" className="h-28 w-full rounded-xl bg-slate-950 p-2">
+                                <polyline fill="none" stroke="#818cf8" strokeWidth="2.5" points={poly} />
+                              </svg>
+                            );
+                          })()}
+                        </div>
+
+                        <div>
+                          <div className="mb-2 flex items-center justify-between">
+                            <h3 className="text-xs font-semibold text-slate-900 uppercase">Mean Confidence Over Time</h3>
+                            <span className="text-[11px] text-slate-500">0.0 – 1.0</span>
+                          </div>
+                          {(() => {
+                            const pts = infActiveRun.series || [];
+                            const poly = pts
+                              .map((p, i) => {
+                                const x = pts.length > 1 ? (i / (pts.length - 1)) * 380 + 10 : 200;
+                                const y = 90 - Math.min(1, Math.max(0, p.avg_confidence)) * 75;
+                                return `${x.toFixed(1)},${y.toFixed(1)}`;
+                              })
+                              .join(' ');
+                            return (
+                              <svg viewBox="0 0 400 100" className="h-28 w-full rounded-xl bg-slate-950 p-2">
+                                <polyline fill="none" stroke="#34d399" strokeWidth="2.5" points={poly} />
+                              </svg>
+                            );
+                          })()}
+                        </div>
+                      </section>
+                    </div>
                   </div>
                 )}
-              </section>
+
+                {/* MLflow-Style Tracked Runs Comparison Table */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                  <h2 className="mb-4 text-sm font-semibold text-slate-900">MLflow-Style Tracked Inference Runs ({infRuns.length})</h2>
+                  {infRuns.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                      No inference runs logged yet. Select a model and video above to log your first run.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                            <th className="py-2 pr-4">Run Name</th>
+                            <th className="py-2 pr-4">Model</th>
+                            <th className="py-2 pr-4">Task</th>
+                            <th className="py-2 pr-4">Resolution</th>
+                            <th className="py-2 pr-4">Mean ms</th>
+                            <th className="py-2 pr-4">P95 ms</th>
+                            <th className="py-2 pr-4">FPS</th>
+                            <th className="py-2">Confidence</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {infRuns.map((r) => (
+                            <tr
+                              key={r.run_id}
+                              onClick={() => setInfActiveRun(r)}
+                              className={`cursor-pointer transition hover:bg-indigo-50/60 ${infActiveRun?.run_id === r.run_id ? 'bg-indigo-50/80 font-semibold' : ''}`}
+                            >
+                              <td className="py-2.5 pr-4 text-slate-900">{r.run_name || r.run_id}</td>
+                              <td className="py-2.5 pr-4 font-mono text-slate-700">{r.model_name}</td>
+                              <td className="py-2.5 pr-4 uppercase text-slate-600">{r.model_task || 'detection'}</td>
+                              <td className="py-2.5 pr-4 font-mono text-slate-600">
+                                {String(r.params?.effective_resolution || r.params?.native_resolution || 'native')}
+                                {r.params?.auto_resized ? ' (resized)' : ''}
+                              </td>
+                              <td className="py-2.5 pr-4 tabular-nums">{r.metrics.mean_latency_ms}</td>
+                              <td className="py-2.5 pr-4 tabular-nums">{r.metrics.p95_latency_ms}</td>
+                              <td className="py-2.5 pr-4 tabular-nums">{r.metrics.mean_fps}</td>
+                              <td className="py-2.5 tabular-nums">{r.metrics.mean_confidence}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* AUTO DEPTH (VO-029) */}
+            {tab === 'auto_depth' && (
+              <div className="space-y-6">
+                {/* Top Default Depth Model Cards */}
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {depthModels.map((m) => (
+                    <div key={m.model_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-sm font-bold text-slate-900">{m.display_name}</span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${m.available ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                          {m.available ? 'Ready' : m.depth_type}
+                        </span>
+                      </div>
+                      <div className="mb-2 text-xs text-slate-600">Type: {m.depth_type}</div>
+                      {m.unavailable_reason && <p className="text-xs text-slate-500">{m.unavailable_reason}</p>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Automatic Depth Estimation Card */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Automatic Depth Estimation</h2>
+                      <p className="text-xs text-slate-500">
+                        Generate 16-bit lossless depth maps &amp; colorized depth previews on <strong>{selectedImages.length}</strong> selected images from <code className="font-mono">{imgRoot}/</code>.
+                      </p>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+                      {infUploadingModel ? 'Uploading...' : 'Upload Custom Depth Model (./models/)'}
+                      <input
+                        type="file"
+                        accept=".pth,.pt,.safetensors,.onnx"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setInfUploadingModel(true);
+                          setError(null);
+                          try {
+                            const up = await api.uploadInferenceModel(file);
+                            api.depthModels().then((d) => setDepthModels(d.models)).catch(() => {});
+                            api.inferenceModels().then((r) => setInfModels(r.models)).catch(() => {});
+                            setDepthModelChoice(up.name);
+                          } catch (err) {
+                            setError(String(err));
+                          } finally {
+                            setInfUploadingModel(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Video Source Picker & Quick Upload */}
+                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Select Video (from Video Studio / input/)</label>
+                      <select value={samVideoPath || (sources[0]?.relative_path ?? '')} onChange={(e) => setSamVideoPath(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900">
+                        {sources.length === 0 && <option value="">No videos uploaded yet</option>}
+                        {sources.map((s) => (
+                          <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Sample Every Nth Frame</label>
+                      <input type="number" min={1} value={samVideoEveryNth} onChange={(e) => setSamVideoEveryNth(Math.max(1, Number(e.target.value)))} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                        {uploadingVideo ? 'Uploading...' : 'Upload Video'}
+                        <input
+                          type="file"
+                          accept="video/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setUploadingVideo(true);
+                            setError(null);
+                            try {
+                              const up = await api.uploadVideo(file);
+                              const list = await api.sources(sourceSubdir);
+                              setSources(list.items);
+                              setSamVideoPath(up.relative_path);
+                            } catch (err) {
+                              setError(String(err));
+                            } finally {
+                              setUploadingVideo(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        disabled={samExtractingVideo || !(samVideoPath || sources[0]?.relative_path)}
+                        onClick={() => {
+                          const targetVid = samVideoPath || sources[0]?.relative_path;
+                          if (targetVid) extractAndSelectFrames(targetVid, 'depth_frames', 'depth');
+                        }}
+                        className="flex-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {samExtractingVideo ? 'Extracting...' : 'Load Frames'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Depth Controls (No Polygons) */}
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Depth Model</label>
+                      <select value={depthModelChoice} onChange={(e) => setDepthModelChoice(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="depth-anything-v2-large">Depth Anything V2 (Default)</option>
+                        <option value="depth-anything-v2-metric">Depth Anything V2 (Metric)</option>
+                        {infModels.map((m) => (
+                          <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Depth Map Colormap</label>
+                      <select value={depthColormap} onChange={(e) => setDepthColormap(e.target.value as 'inferno' | 'viridis' | 'plasma' | 'magma' | 'grayscale')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="inferno">Inferno</option>
+                        <option value="viridis">Viridis</option>
+                        <option value="plasma">Plasma</option>
+                        <option value="magma">Magma</option>
+                        <option value="grayscale">Grayscale</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/ or full path)</label>
+                      <input value={depthOutDir} onChange={(e) => setDepthOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="depth_maps" />
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={depthRunning || selectedImages.length === 0}
+                    onClick={async () => {
+                      setDepthRunning(true);
+                      setDepthStatus(null);
+                      setError(null);
+                      try {
+                        const res = await api.runDepthPredict({
+                          model_id: depthModelChoice,
+                          input_root_alias: imgRoot,
+                          relative_paths: selectedImages.slice(0, 20),
+                          output_relative_dir: depthOutDir.trim() || 'depth_maps',
+                          colormap: depthColormap,
+                        });
+                        setDepthPreviews(res.preview_relative_paths || []);
+                        setDepthStatus(`Finished — generated ${res.images_processed} depth map(s) in ${res.output_dir}`);
+                      } catch (err) {
+                        setError(String(err));
+                      } finally {
+                        setDepthRunning(false);
+                      }
+                    }}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {depthRunning ? 'Generating Depth Maps...' : 'Run Automatic Depth Estimation'}
+                  </button>
+
+                  {depthStatus && (
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>{depthStatus}</span>
+                    </div>
+                  )}
+
+                  {depthPreviews.length > 0 && (
+                    <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                      {depthPreviews.map((p) => (
+                        <div key={p} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                          <img src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(p)}`} alt={p} className="aspect-video w-full object-cover" />
+                          <div className="truncate px-2 py-1 font-mono text-[10px] text-slate-600">{p}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* AUTO DETECT (VO-031) */}
+            {tab === 'auto_detect' && (
+              <div className="space-y-6">
+                {/* Top Default Detection Model Cards */}
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {detModels.map((m) => (
+                    <div key={m.model_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-sm font-bold text-slate-900">{m.display_name}</span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${m.available ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                          {m.available ? 'Ready' : 'Default'}
+                        </span>
+                      </div>
+                      <div className="mb-2 text-xs text-slate-600">Modes: {m.supported_modes.join(', ')}</div>
+                      {m.unavailable_reason && <p className="text-xs text-slate-500">{m.unavailable_reason}</p>}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Automatic Object Detection & Box Control Card */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Automatic Object Detection &amp; Box Control</h2>
+                      <p className="text-xs text-slate-500">
+                        Run Grounding DINO, RT-DETR-Large, or custom uploaded models on <strong>{selectedImages.length}</strong> selected images from <code className="font-mono">{imgRoot}/</code>.
+                      </p>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+                      {infUploadingModel ? 'Uploading...' : 'Upload Detection Weight (./models/)'}
+                      <input
+                        type="file"
+                        accept=".pt,.pth,.safetensors,.onnx"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setInfUploadingModel(true);
+                          setError(null);
+                          try {
+                            const up = await api.uploadInferenceModel(file);
+                            api.inferenceModels().then((r) => setInfModels(r.models)).catch(() => {});
+                            setDetModelChoice(up.name);
+                          } catch (err) {
+                            setError(String(err));
+                          } finally {
+                            setInfUploadingModel(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Video Source Picker & Quick Upload */}
+                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Select Video (from Video Studio / input/)</label>
+                      <select value={samVideoPath || (sources[0]?.relative_path ?? '')} onChange={(e) => setSamVideoPath(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900">
+                        {sources.length === 0 && <option value="">No videos uploaded yet</option>}
+                        {sources.map((s) => (
+                          <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Sample Every Nth Frame</label>
+                      <input type="number" min={1} value={samVideoEveryNth} onChange={(e) => setSamVideoEveryNth(Math.max(1, Number(e.target.value)))} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                        {uploadingVideo ? 'Uploading...' : 'Upload Video'}
+                        <input
+                          type="file"
+                          accept="video/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            setUploadingVideo(true);
+                            setError(null);
+                            try {
+                              const up = await api.uploadVideo(file);
+                              const list = await api.sources(sourceSubdir);
+                              setSources(list.items);
+                              setSamVideoPath(up.relative_path);
+                            } catch (err) {
+                              setError(String(err));
+                            } finally {
+                              setUploadingVideo(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        disabled={samExtractingVideo || !(samVideoPath || sources[0]?.relative_path)}
+                        onClick={() => {
+                          const targetVid = samVideoPath || sources[0]?.relative_path;
+                          if (targetVid) extractAndSelectFrames(targetVid, 'detect_frames', 'det');
+                        }}
+                        className="flex-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {samExtractingVideo ? 'Extracting...' : 'Load Frames'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Detection Controls */}
+                  <div className="grid gap-3 sm:grid-cols-5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Detection Model</label>
+                      <select value={detModelChoice} onChange={(e) => setDetModelChoice(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="grounding-dino-tiny">Grounding DINO Tiny (Default)</option>
+                        <option value="rtdetr-l">RT-DETR-Large (Default)</option>
+                        {infModels.map((m) => (
+                          <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Class Labels (quoted, comma-separated)</label>
+                      <input value={detPrompt} onChange={(e) => setDetPrompt(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" placeholder='"person", "car", "cup"' />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Boxes / Conf</label>
+                      <div className="flex gap-1.5">
+                        <input type="number" min={1} max={200} value={detMaxBoxes} onChange={(e) => setDetMaxBoxes(Number(e.target.value))} className="w-1/2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs tabular-nums" title="Max boxes per image" />
+                        <input type="number" step={0.05} min={0.05} max={0.95} value={detThreshold} onChange={(e) => setDetThreshold(Number(e.target.value))} className="w-1/2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs tabular-nums" title="Confidence threshold" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/ or full path)</label>
+                      <input value={detOutDir} onChange={(e) => setDetOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="grounding_dino_boxes" />
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={detRunning || selectedImages.length === 0}
+                    onClick={async () => {
+                      setDetRunning(true);
+                      setDetStatus(null);
+                      setError(null);
+                      try {
+                        const res = await api.runDetectionPredict({
+                          model_id: detModelChoice,
+                          input_root_alias: imgRoot,
+                          relative_paths: selectedImages.slice(0, 20),
+                          text_prompt: detPrompt,
+                          max_boxes: detMaxBoxes,
+                          box_threshold: detThreshold,
+                          output_relative_dir: detOutDir.trim() || 'grounding_dino_boxes',
+                        });
+                        setDetPreviews(res.preview_relative_paths || []);
+                        setDetStatus(`Finished — detected ${res.total_boxes} box(es) across ${res.images_processed} image(s) in ${res.output_dir}`);
+                      } catch (err) {
+                        setError(String(err));
+                      } finally {
+                        setDetRunning(false);
+                      }
+                    }}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {detRunning ? 'Running Automatic Detection...' : 'Run Automatic Detection'}
+                  </button>
+
+                  {detStatus && (
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>{detStatus}</span>
+                    </div>
+                  )}
+
+                  {detPreviews.length > 0 && (
+                    <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                      {detPreviews.map((p) => (
+                        <div key={p} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                          <img src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(p)}`} alt={p} className="aspect-video w-full object-cover" />
+                          <div className="truncate px-2 py-1 font-mono text-[10px] text-slate-600">{p}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <div className="hidden">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-3 text-sm font-semibold text-slate-900">Depth Calculation Models (VO-029)</h2>
+                    <div className="space-y-2.5">
+                      {depthModels.map((m) => (
+                        <div key={m.model_id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-900">{m.display_name}</span>
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 uppercase">{m.depth_type}</span>
+                          </div>
+                          {m.unavailable_reason && <p className="mt-1 text-[11px] text-slate-500">{m.unavailable_reason}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-3 text-sm font-semibold text-slate-900">Object Detection Models (VO-031)</h2>
+                    <div className="space-y-2.5">
+                      {detModels.map((m) => (
+                        <div key={m.model_id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-900">{m.display_name}</span>
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">GPU Extra</span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-600">Modes: {m.supported_modes.join(', ')}</div>
+                          {m.unavailable_reason && <p className="mt-1 text-[11px] text-slate-500">{m.unavailable_reason}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+
+                <div className="grid gap-6 sm:grid-cols-2">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-sm font-semibold text-slate-900">Bounding-Box Export (COCO / YOLO / Label Studio)</h2>
+                      <div className="flex gap-2">
+                        <select value={boxExportFmt} onChange={(e) => setBoxExportFmt(e.target.value as 'coco' | 'yolo' | 'label_studio')} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs">
+                          <option value="coco">COCO JSON</option>
+                          <option value="yolo">YOLO TXT</option>
+                          <option value="label_studio">Label Studio</option>
+                        </select>
+                        <button
+                          onClick={async () => {
+                            const r = await api.exportBoxes({
+                              format: boxExportFmt,
+                              tasks: [{ image_url: 'sample_01.jpg', original_width: 640, original_height: 360, detections: [{ label: 'Object', box_xyxy: [64, 36, 320, 180], score: 0.93 }] }],
+                            });
+                            setBoxExportOut(JSON.stringify(r.data, null, 2));
+                          }}
+                          className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                        >
+                          Export Sample
+                        </button>
+                      </div>
+                    </div>
+                    {boxExportOut && <pre className="max-h-56 overflow-auto rounded-xl bg-slate-950 p-3 text-[11px] text-emerald-300">{boxExportOut}</pre>}
+                  </section>
+                </div>
+              </div>
+            )}
+
+            {/* MODEL EVALUATION (TIDE DIAGNOSTICS) */}
+            {tab === 'tide_eval' && (
+              <div className="space-y-6">
+                {/* Plain-English TIDE Legend */}
+                <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  {[
+                    { code: 'Cls', name: 'Classification', desc: 'Right box, wrong class label', color: 'bg-amber-50 text-amber-800 border-amber-200' },
+                    { code: 'Loc', name: 'Localization', desc: 'Right class, loose box overlap', color: 'bg-orange-50 text-orange-800 border-orange-200' },
+                    { code: 'Both', name: 'Cls + Loc', desc: 'Wrong class and loose box', color: 'bg-purple-50 text-purple-800 border-purple-200' },
+                    { code: 'Dupe', name: 'Duplicate', desc: 'Extra box on same object (tune NMS)', color: 'bg-sky-50 text-sky-800 border-sky-200' },
+                    { code: 'Bg', name: 'Background FP', desc: 'False detection on background', color: 'bg-rose-50 text-rose-800 border-rose-200' },
+                    { code: 'Miss', name: 'Missed GT', desc: 'Object not detected at all', color: 'bg-slate-100 text-slate-800 border-slate-200' },
+                  ].map((item) => (
+                    <div key={item.code} className={`rounded-xl border p-3 ${item.color}`}>
+                      <div className="text-xs font-bold">{item.code} · {item.name}</div>
+                      <div className="mt-0.5 text-[11px] opacity-85">{item.desc}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Ground Truth & Predictions Input Card */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Evaluate Detector Predictions vs. Ground Truth</h2>
+                      <p className="text-xs text-slate-500">Upload JSON files or paste/edit boxes below, set your IoU threshold, and run TIDE error diagnostics.</p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        IoU Threshold
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0.1}
+                          max={0.95}
+                          value={tideIou}
+                          onChange={(e) => setTideIou(Number(e.target.value))}
+                          className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                        />
+                      </label>
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const gt = JSON.parse(tideGtJson);
+                            const preds = JSON.parse(tidePredJson);
+                            const res = await api.evaluateTide({
+                              ground_truth: gt,
+                              predictions: preds,
+                              pos_iou_threshold: tideIou,
+                            });
+                            setTideOut(res);
+                          } catch (err) {
+                            setError(`TIDE evaluation failed: ${String(err)}`);
+                          }
+                        }}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Run TIDE Evaluation
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-700">Ground Truth Boxes (JSON)</label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                          Upload Ground Truth (.json)
+                          <input
+                            type="file"
+                            accept=".json"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              if (f) setTideGtJson(await f.text());
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        rows={8}
+                        value={tideGtJson}
+                        onChange={(e) => setTideGtJson(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-700">Model Predictions (JSON)</label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                          Upload Predictions (.json)
+                          <input
+                            type="file"
+                            accept=".json"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              if (f) setTidePredJson(await f.text());
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        rows={8}
+                        value={tidePredJson}
+                        onChange={(e) => setTidePredJson(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* Visual TIDE Results */}
+                {tideOut && (
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5">
+                    <div className="grid gap-4 sm:grid-cols-4">
+                      <div className="rounded-xl bg-emerald-50 p-4">
+                        <div className="text-[11px] font-semibold text-emerald-700 uppercase">Precision</div>
+                        <div className="mt-1 text-2xl font-bold text-emerald-900 tabular-nums">{(tideOut.precision * 100).toFixed(1)}%</div>
+                      </div>
+                      <div className="rounded-xl bg-indigo-50 p-4">
+                        <div className="text-[11px] font-semibold text-indigo-700 uppercase">Recall</div>
+                        <div className="mt-1 text-2xl font-bold text-indigo-900 tabular-nums">{(tideOut.recall * 100).toFixed(1)}%</div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-4">
+                        <div className="text-[11px] font-semibold text-slate-600 uppercase">True Positives (TP)</div>
+                        <div className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{tideOut.counts.true_positive ?? 0}</div>
+                      </div>
+                      <div className="rounded-xl bg-rose-50 p-4">
+                        <div className="text-[11px] font-semibold text-rose-700 uppercase">Total Errors</div>
+                        <div className="mt-1 text-2xl font-bold text-rose-900 tabular-nums">
+                          {(tideOut.counts.classification_error ?? 0) +
+                            (tideOut.counts.localization_error ?? 0) +
+                            (tideOut.counts.both_cls_and_loc ?? 0) +
+                            (tideOut.counts.duplicate_error ?? 0) +
+                            (tideOut.counts.background_error ?? 0) +
+                            (tideOut.counts.missed_gt ?? 0)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <h3 className="text-xs font-semibold text-slate-900 uppercase">TIDE Error Breakdown</h3>
+                      {[
+                        { label: 'Classification Error (Cls)', key: 'classification_error', bar: 'bg-amber-500', tip: 'Add more labeled examples of confused classes.' },
+                        { label: 'Localization Error (Loc)', key: 'localization_error', bar: 'bg-orange-500', tip: 'Tighten box annotations or increase input resolution.' },
+                        { label: 'Duplicate Detection (Dupe)', key: 'duplicate_error', bar: 'bg-sky-500', tip: 'Lower NMS IoU threshold to merge duplicate boxes.' },
+                        { label: 'Background False Positive (Bg)', key: 'background_error', bar: 'bg-rose-500', tip: 'Raise confidence threshold or add negative background frames.' },
+                        { label: 'Missed Ground Truth (Miss)', key: 'missed_gt', bar: 'bg-slate-600', tip: 'Lower confidence threshold or extract hard frames for retraining.' },
+                      ].map((row) => {
+                        const val = tideOut.counts[row.key] ?? 0;
+                        const maxVal = Math.max(1, ...Object.values(tideOut.counts));
+                        return (
+                          <div key={row.key} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-800">{row.label}</span>
+                              <span className="text-slate-500">
+                                <strong className="text-slate-900 tabular-nums">{val}</strong> · {row.tip}
+                              </span>
+                            </div>
+                            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                              <div className={`h-full rounded-full ${row.bar}`} style={{ width: `${Math.min(100, (val / maxVal) * 100)}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* CONVERSION STUDIO */}
+            {tab === 'conversion' && (
+              <div className="space-y-6">
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                  <h2 className="mb-4 text-sm font-semibold text-slate-900">Runtime Conversion Capabilities</h2>
+                  {convCaps && (
+                    <div className="grid gap-3 sm:grid-cols-5">
+                      {Object.entries(convCaps).map(([k, v]) => (
+                        <div key={k} className={`rounded-xl border p-4 text-center ${v ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-slate-50'}`}>
+                          <div className="text-xs font-bold text-slate-700">{k.replace('_available', '').toUpperCase()}</div>
+                          <div className={`mt-1 text-xs font-semibold ${v ? 'text-emerald-700' : 'text-slate-400'}`}>{v ? 'Installed' : 'Not Installed'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Convert Model (PyTorch → ONNX / TorchScript / CoreML)</h2>
+                      <p className="text-xs text-slate-500">Upload or select any model in <code className="font-mono">./models/</code> and export with automatic ONNX Runtime verification.</p>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800">
+                      {infUploadingModel ? 'Uploading...' : 'Upload Model Weight (./models/)'}
+                      <input
+                        type="file"
+                        accept=".pt,.pth,.safetensors,.onnx"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setInfUploadingModel(true);
+                          setError(null);
+                          try {
+                            const up = await api.uploadInferenceModel(file);
+                            api.inferenceModels().then((r) => setInfModels(r.models)).catch(() => {});
+                            setConvModel(up.name);
+                          } catch (err) {
+                            setError(String(err));
+                          } finally {
+                            setInfUploadingModel(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-6">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Source Model (./models/)</label>
+                      <select value={convModel} onChange={(e) => setConvModel(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        {infModels.length === 0 && <option value="yolo11n-seg.pt">yolo11n-seg.pt</option>}
+                        {infModels.map((m) => (
+                          <option key={m.name} value={m.name}>{m.name} ({m.size_mb} MB)</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Target Format</label>
+                      <select value={convFormat} onChange={(e) => setConvFormat(e.target.value as 'onnx' | 'jit' | 'torchscript' | 'coreml')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="onnx">ONNX (.onnx)</option>
+                        <option value="jit">PyTorch JIT (.jit.pt)</option>
+                        <option value="torchscript">TorchScript (.torchscript)</option>
+                        <option value="coreml">CoreML (.mlpackage)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Precision</label>
+                      <select value={convPrecision} onChange={(e) => setConvPrecision(e.target.value as 'fp32' | 'fp16' | 'int8')} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                        <option value="fp32">FP32 (Full)</option>
+                        <option value="fp16">FP16 (Half)</option>
+                        <option value="int8">INT8 (Quantized)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Input Size (imgsz)</label>
+                      <input type="number" min={64} step={32} value={convImgsz} onChange={(e) => setConvImgsz(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">ONNX Opset</label>
+                      <input type="number" min={11} max={21} value={convOpset} disabled={convFormat !== 'onnx'} onChange={(e) => setConvOpset(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums disabled:opacity-50" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder</label>
+                      <input value={convOutDir} onChange={(e) => setConvOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="converted_models" />
+                    </div>
+                  </div>
+
+                  <button
+                    disabled={convRunning || !convModel}
+                    onClick={async () => {
+                      setConvRunning(true);
+                      setConvResult(null);
+                      setError(null);
+                      try {
+                        const res = await api.convertModel({
+                          model_name: convModel,
+                          target_format: convFormat,
+                          precision: convPrecision,
+                          imgsz: convImgsz,
+                          opset: convOpset,
+                          output_relative_dir: convOutDir.trim() || 'converted_models',
+                        });
+                        setConvResult(res);
+                      } catch (err) {
+                        setError(String(err));
+                      } finally {
+                        setConvRunning(false);
+                      }
+                    }}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {convRunning ? 'Converting Model...' : 'Run Conversion'}
+                  </button>
+
+                  {convResult && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>
+                        Finished — exported <code className="font-mono">{convResult.output_path}</code> ({convResult.size_mb} MB)
+                        {convResult.onnxruntime_verified ? ' · ONNX Runtime Verified ✓' : ''}
+                      </span>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* COPILOT & MCP TAB (BYOM: OPEN-WEIGHT LOCAL OR CLOUD API) */}
+            {tab === 'copilot' && (
+              <div className="grid gap-6 lg:grid-cols-12">
+                <div className="space-y-6 lg:col-span-8">
+                  {/* BYOM Provider Config */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">1. Model Provider (Open-Weight Local or Cloud API)</h2>
+                    <p className="mb-4 text-xs text-slate-500">Bring your own local model (Ollama / vLLM / llama.cpp) or connect OpenAI / Gemini API. Datasets never leave your machine.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Provider</label>
+                        <select
+                          value={llmProvider}
+                          onChange={(e) => {
+                            const val = e.target.value as 'deterministic_local' | 'ollama' | 'vllm' | 'openai' | 'gemini';
+                            setLlmProvider(val);
+                            if (val === 'ollama') { setLlmEndpoint('http://127.0.0.1:11434/v1'); setLlmModel('qwen2.5:7b'); }
+                            else if (val === 'vllm') { setLlmEndpoint('http://127.0.0.1:8000/v1'); setLlmModel('Qwen/Qwen2.5-7B-Instruct'); }
+                            else if (val === 'openai') { setLlmEndpoint('https://api.openai.com/v1'); setLlmModel('gpt-4o-mini'); }
+                            else if (val === 'gemini') { setLlmEndpoint('https://generativelanguage.googleapis.com/v1beta/openai/'); setLlmModel('gemini-2.5-flash'); }
+                            else { setLlmEndpoint('local://builtin'); setLlmModel('rule-planner-v1'); }
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+                        >
+                          <option value="ollama">Ollama (Local Open-Weight: Qwen / Llama / Mistral)</option>
+                          <option value="vllm">vLLM / llama.cpp (Local OpenAI-Compatible)</option>
+                          <option value="openai">OpenAI API (ChatGPT / GPT-4o)</option>
+                          <option value="gemini">Google Gemini API</option>
+                          <option value="deterministic_local">Built-in Offline Planner (No LLM Required)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Model Identifier</label>
+                        <input type="text" value={llmModel} onChange={(e) => setLlmModel(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">Endpoint URL</label>
+                        <input type="text" value={llmEndpoint} onChange={(e) => setLlmEndpoint(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600">API Key (Only for OpenAI / Gemini — never stored)</label>
+                        <input type="password" value={llmApiKey} onChange={(e) => setLlmApiKey(e.target.value)} placeholder={llmProvider === 'openai' || llmProvider === 'gemini' ? 'sk-... / AIza...' : 'Not required for local models'} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      </div>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                      <div className="text-xs text-slate-500">
+                        {llmProvider === 'ollama' && (
+                          <span>To load an open-weight model locally: <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-800">ollama pull {llmModel}</code></span>
+                        )}
+                      </div>
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            setLlmStatus(await api.agentTestConnection({ provider: llmProvider, endpoint: llmEndpoint, model: llmModel, api_key: llmApiKey }));
+                          } catch (e) { setError(e instanceof Error ? e.message : 'Connection test failed'); }
+                        }}
+                        className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        Test &amp; Load Model
+                      </button>
+                    </div>
+                    {llmStatus && (
+                      <div className={`mt-3 rounded-xl p-3 text-xs ${llmStatus.connected ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}`}>
+                        <strong>{llmStatus.connected ? 'Loaded & Connected:' : 'Not Connected:'}</strong> {llmStatus.message}
+                        {llmStatus.available_models && llmStatus.available_models.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {llmStatus.available_models.map((m) => (
+                              <button key={m} onClick={() => setLlmModel(m)} className="rounded bg-white px-2 py-0.5 font-mono text-[11px] ring-1 ring-emerald-200 hover:bg-emerald-100">
+                                {m}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Plain-English Prompt -> MCP Plan -> Approval Gate */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">2. Plain-English Workflow Request</h2>
+                    <p className="mb-3 text-xs text-slate-500">Describe what you want in plain English. Copilot generates a typed MCP plan for your approval before running.</p>
+                    <textarea
+                      rows={3}
+                      value={copilotPrompt}
+                      onChange={(e) => setCopilotPrompt(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 p-3 text-sm"
+                    />
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          setCopilotDispatched([]);
+                          try {
+                            setCopilotPlan(await api.agentPlan({ prompt: copilotPrompt, provider: llmProvider, model: llmModel, endpoint: llmEndpoint, selected_videos: selected }));
+                          } catch (e) { setError(e instanceof Error ? e.message : 'Planning failed'); }
+                        }}
+                        className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Generate MCP Execution Plan
+                      </button>
+                    </div>
+
+                    {copilotPlan && (
+                      <div className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+                        <div className="mb-3 flex items-center justify-between">
+                          <div>
+                            <span className="text-xs font-bold text-indigo-950">Plan {copilotPlan.id}</span>
+                            <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">{copilotPlan.status}</span>
+                          </div>
+                          <button
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const res = await api.agentExecute(copilotPlan.id, true);
+                                setCopilotDispatched(res.dispatched);
+                                setJobs((await api.jobs()).items);
+                              } catch (e) { setError(e instanceof Error ? e.message : 'Execution failed'); }
+                            }}
+                            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            Approve &amp; Run via MCP
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {copilotPlan.steps.map((s, idx) => (
+                            <div key={idx} className="rounded-lg bg-white p-3 font-mono text-xs ring-1 ring-slate-200">
+                              <div className="font-bold text-slate-900">{idx + 1}. {s.tool}</div>
+                              <div className="mt-1 text-[11px] text-slate-600">{JSON.stringify(s.arguments)}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {copilotDispatched.length > 0 && (
+                      <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-xs text-emerald-900">
+                        <div className="mb-1.5 font-bold">MCP Dispatch Results:</div>
+                        {copilotDispatched.map((d, i) => (
+                          <div key={i} className="font-mono text-[11px]">
+                            • {d.tool}: <strong>{d.status}</strong> {d.job_id ? `(Job ${d.job_id.slice(0, 8)} — check Jobs tab)` : d.reason || d.note || ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                {/* Right 4 cols: Live MCP Tool Discovery + Advisors & Active Learning */}
+                <div className="space-y-5 lg:col-span-4">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">MCP Tool Registry</h2>
+                    <p className="mb-4 text-xs text-slate-500">
+                      Server: <code className="font-mono">{mcpInfo?.server_name ?? 'visionops-studio'}</code> ({mcpInfo?.transport ?? 'streamable-http'})
+                    </p>
+                    <div className="space-y-2.5">
+                      {(mcpInfo?.tools ?? []).map((t) => (
+                        <div key={t.name} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-xs font-bold text-indigo-700">{t.name}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${t.requires_approval ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                              {t.requires_approval ? 'Approval Gate' : 'Read-Only'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-600">{t.description}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  {/* Advisors & Active Learning (VO-035) */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+                    <h2 className="text-sm font-semibold text-slate-900">Advisors &amp; Active Learning</h2>
+
+                    {/* Agent Eval Arena */}
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-800">Agent Eval Arena</span>
+                        <button
+                          onClick={async () => setArenaRes(await api.runEvalArena())}
+                          className="rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                        >
+                          Run Suite
+                        </button>
+                      </div>
+                      {arenaRes && (
+                        <div className="text-[11px] text-emerald-800">
+                          Passed <strong>{arenaRes.passed}/{arenaRes.total_tasks}</strong> · Unauthorized ops: <strong>{arenaRes.unauthorized_operations_executed}</strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Foundation Model Advisor */}
+                    <div className="rounded-xl bg-slate-50 p-3 space-y-2">
+                      <div className="text-xs font-semibold text-slate-800">Foundation Model Advisor</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <select value={modelObj} onChange={(e) => setModelObj(e.target.value as 'speed_first' | 'accuracy_first' | 'memory_constrained')} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">
+                          <option value="speed_first">Speed First</option>
+                          <option value="accuracy_first">Accuracy First</option>
+                          <option value="memory_constrained">Low VRAM</option>
+                        </select>
+                        <input type="number" value={modelVram} onChange={(e) => setModelVram(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]" title="VRAM GB" />
+                      </div>
+                      <button
+                        onClick={async () => setModelRec(await api.recommendModel(modelObj, modelVram))}
+                        className="w-full rounded-lg bg-indigo-600 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Recommend Model
+                      </button>
+                      {modelRec && (
+                        <div className="text-[11px] text-slate-700">
+                          Best fit: <strong className="text-indigo-700">{modelRec.recommended.model_id}</strong> (~{modelRec.recommended.est_vram_gb} GB VRAM)
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Active Learning Queue */}
+                    <div className="rounded-xl bg-slate-50 p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-800">Active Learning Queue</span>
+                        <button
+                          onClick={async () => {
+                            const sample = [
+                              { image: 'frame_001.jpg', score: 0.94 },
+                              { image: 'frame_002.jpg', score: 0.28 },
+                              { image: 'frame_003.jpg', score: 0.51 },
+                            ];
+                            const res = await api.prioritizeActiveLearning(sample, 3);
+                            setAlQueue(res.review_queue);
+                          }}
+                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Prioritize
+                        </button>
+                      </div>
+                      {alQueue.length > 0 && (
+                        <div className="space-y-1 font-mono text-[11px]">
+                          {alQueue.map((q) => (
+                            <div key={q.image} className="flex justify-between">
+                              <span>{q.image}</span>
+                              <span className="font-bold text-rose-600">unc: {q.uncertainty}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              </div>
             )}
 
             {/* JOBS & ARTIFACT GALLERY */}
+            {/* INTEGRATIONS HUB (MinIO/S3, Label Studio, MLflow, SQL) */}
+            {tab === 'integrations' && (
+              <div className="space-y-6">
+                {intStatus && (
+                  <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                    <span>{intStatus}</span>
+                    <button onClick={() => setIntStatus(null)} className="underline">Dismiss</button>
+                  </div>
+                )}
+
+                <div className="grid gap-6 lg:grid-cols-2">
+                  {/* MinIO / S3 Object Storage */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">MinIO / S3 Object Storage</h2>
+                    <p className="mb-4 text-xs text-slate-500">Browse buckets, download videos/frames into <code className="font-mono">input/</code>, or upload results from <code className="font-mono">output/</code>.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <input value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="Endpoint URL (http://localhost:9000)" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input value={s3Bucket} onChange={(e) => setS3Bucket(e.target.value)} placeholder="Bucket name" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input value={s3AccessKey} onChange={(e) => setS3AccessKey(e.target.value)} placeholder="Access Key" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input type="password" value={s3SecretKey} onChange={(e) => setS3SecretKey(e.target.value)} placeholder="Secret Key" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                    </div>
+                    <div className="mt-3 flex gap-2">
+                      <input value={s3Prefix} onChange={(e) => setS3Prefix(e.target.value)} placeholder="Prefix (optional, e.g., videos/)" className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const r = await api.integrationsS3List({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, prefix: s3Prefix });
+                            setS3Objects(r.objects);
+                            setIntStatus(`Listed ${r.count} object(s) from s3://${r.bucket}`);
+                          } catch (e) { setError(String(e)); }
+                        }}
+                        className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        List Objects
+                      </button>
+                    </div>
+                    {s3Objects.length > 0 && (
+                      <div className="mt-3 max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50 p-2">
+                        {s3Objects.map((o) => (
+                          <div key={o.key} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs">
+                            <span className="truncate font-mono text-slate-700">{o.key}</span>
+                            <button
+                              onClick={async () => {
+                                setError(null);
+                                try {
+                                  const r = await api.integrationsS3Download({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, key: o.key, target_root_alias: 'input' });
+                                  setIntStatus(`Downloaded ${r.key} → input/${r.target_relative_path}`);
+                                  api.sources(sourceSubdir).then((s) => setSources(s.items)).catch(() => {});
+                                } catch (e) { setError(String(e)); }
+                              }}
+                              className="shrink-0 rounded bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-600"
+                            >
+                              Download
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-3 flex gap-2">
+                      <input value={s3UploadPath} onChange={(e) => setS3UploadPath(e.target.value)} placeholder="Upload file from output/ (e.g., sam2_polygons/label_studio_predictions.json)" className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs" />
+                      <button
+                        disabled={!s3UploadPath.trim()}
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const r = await api.integrationsS3Upload({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, source_root_alias: 'output', source_relative_path: s3UploadPath.trim() });
+                            setIntStatus(`Uploaded output/${s3UploadPath.trim()} → s3://${r.bucket}/${r.key}`);
+                          } catch (e) { setError(String(e)); }
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Upload
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Label Studio Direct Push */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">Label Studio Direct Push</h2>
+                    <p className="mb-4 text-xs text-slate-500">Push frames + SAM 2 / YOLO polygon &amp; box predictions directly into a Label Studio project.</p>
+                    <div className="space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <input value={lsUrl} onChange={(e) => setLsUrl(e.target.value)} placeholder="http://localhost:8080" className="sm:col-span-2 rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                        <input type="number" min={1} value={lsProjectId} onChange={(e) => setLsProjectId(Number(e.target.value))} placeholder="Project ID" className="rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      </div>
+                      <input type="password" value={lsToken} onChange={(e) => setLsToken(e.target.value)} placeholder="Label Studio API Token" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input value={lsPredFile} onChange={(e) => setLsPredFile(e.target.value)} placeholder="Predictions JSON in output/ (e.g., sam2_polygons/label_studio_predictions.json)" className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs" />
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const r = await api.integrationsLabelStudioPush({ base_url: lsUrl, api_token: lsToken, project_id: lsProjectId, predictions_relative_path: lsPredFile.trim() });
+                            setIntStatus(`Pushed ${r.pushed_tasks} task(s) to Label Studio Project #${r.project_id}`);
+                          } catch (e) { setError(String(e)); }
+                        }}
+                        className="w-full rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Push Tasks &amp; Polygons to Label Studio
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* MLflow Tracking Server Sync */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">MLflow Tracking Server</h2>
+                    <p className="mb-4 text-xs text-slate-500">Sync any tracked Live Inference run (params + latency/FPS/confidence metrics) to an external MLflow server.</p>
+                    <div className="space-y-3">
+                      <input value={mlfUri} onChange={(e) => setMlfUri(e.target.value)} placeholder="MLflow Tracking URI (http://localhost:5000)" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input value={mlfExp} onChange={(e) => setMlfExp(e.target.value)} placeholder="Experiment Name" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <div className="flex gap-2">
+                        <select value={mlfRunId} onChange={(e) => setMlfRunId(e.target.value)} className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                          <option value="">Select a tracked inference run...</option>
+                          {infRuns.map((r) => (
+                            <option key={r.run_id} value={r.run_id}>{r.run_name || r.run_id} ({r.model_name})</option>
+                          ))}
+                        </select>
+                        <button onClick={() => api.inferenceRuns().then((r) => setInfRuns(r.runs)).catch(() => {})} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                          Load Runs
+                        </button>
+                      </div>
+                      <button
+                        disabled={!mlfRunId}
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const r = await api.integrationsMlflowPush({ tracking_uri: mlfUri, experiment_name: mlfExp, run_id: mlfRunId });
+                            setIntStatus(`Synced to MLflow run ${r.mlflow_run_id} (${r.metrics_logged} metrics, ${r.params_logged} params)`);
+                          } catch (e) { setError(String(e)); }
+                        }}
+                        className="w-full rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Push Run to MLflow
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* SQL Database Connector */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+                    <h2 className="mb-1 text-sm font-semibold text-slate-900">SQL Database Connector</h2>
+                    <p className="mb-4 text-xs text-slate-500">Export frame, QC, and prediction manifests to PostgreSQL, MySQL, or a portable SQLite database.</p>
+                    <div className="space-y-3">
+                      <input value={intSqlRun} onChange={(e) => setIntSqlRun(e.target.value)} placeholder="Run / Manifest Name" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                      <input value={intSqlUrl} onChange={(e) => setIntSqlUrl(e.target.value)} placeholder="SQL URL (optional — leave blank for portable SQLite in output/sql_export)" className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs" />
+                      <button
+                        onClick={async () => {
+                          setError(null);
+                          try {
+                            const r = await api.sqlExport({ run_name: intSqlRun.trim() || 'workspace_sync', output_relative_dir: 'sql_export', connection_url: intSqlUrl.trim() || undefined, frame_records: [], qc_findings: [], predictions: [] });
+                            setIntStatus(`Exported SQL metadata to ${r.target}`);
+                          } catch (e) { setError(String(e)); }
+                        }}
+                        className="w-full rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-600"
+                      >
+                        Connect &amp; Export to SQL
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            )}
+
+            {/* INTEGRATIONS HUB (MinIO/S3, Label Studio, MLflow, SQL) */}
+            {tab === 'integrations' && (
+              <div className="space-y-4">
+                {intStatus && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">{intStatus}</div>}
+                <div className="grid gap-6 lg:grid-cols-2">
+                {/* 1. MinIO / S3 Object Storage */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">MinIO / S3 Object Storage</h2>
+                    <p className="text-xs text-slate-500">Browse buckets, download videos/frames into <code className="font-mono">input/</code>, or upload outputs back to S3.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="Endpoint URL (http://localhost:9000)" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input value={s3Bucket} onChange={(e) => setS3Bucket(e.target.value)} placeholder="Bucket name" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input value={s3AccessKey} onChange={(e) => setS3AccessKey(e.target.value)} placeholder="Access Key" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input type="password" value={s3SecretKey} onChange={(e) => setS3SecretKey(e.target.value)} placeholder="Secret Key" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                  </div>
+                  <div className="flex gap-2">
+                    <input value={s3Prefix} onChange={(e) => setS3Prefix(e.target.value)} placeholder="Prefix filter (optional)" className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <button
+                      onClick={async () => {
+                        setError(null);
+                        setIntStatus(null);
+                        try {
+                          const res = await api.integrationsS3List({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, prefix: s3Prefix });
+                          setS3Objects(res.objects);
+                          setIntStatus(`Listed ${res.count} object(s) from ${res.bucket}`);
+                        } catch (err) {
+                          setError(String(err));
+                        }
+                      }}
+                      className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      List Objects
+                    </button>
+                  </div>
+                  {s3Objects.length > 0 && (
+                    <div className="max-h-44 overflow-auto rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs">
+                      {s3Objects.map((o) => (
+                        <div key={o.key} className="flex items-center justify-between px-3 py-2">
+                          <span className="truncate font-mono text-slate-700">{o.key}</span>
+                          <button
+                            onClick={async () => {
+                              setError(null);
+                              try {
+                                const res = await api.integrationsS3Download({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, key: o.key, target_root_alias: 'input' });
+                                setIntStatus(`Downloaded ${res.key} → input/${res.target_relative_path}`);
+                              } catch (err) {
+                                setError(String(err));
+                              }
+                            }}
+                            className="ml-2 shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                          >
+                            Download to input/
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-2 border-t border-slate-100 pt-3">
+                    <input value={s3UploadPath} onChange={(e) => setS3UploadPath(e.target.value)} placeholder="Relative file in output/ to upload (e.g. sam2_polygons/label_studio_predictions.json)" className="flex-1 rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs" />
+                    <button
+                      onClick={async () => {
+                        if (!s3UploadPath.trim()) return;
+                        setError(null);
+                        try {
+                          const res = await api.integrationsS3Upload({ endpoint_url: s3Endpoint, bucket: s3Bucket, access_key: s3AccessKey, secret_key: s3SecretKey, source_root_alias: 'output', source_relative_path: s3UploadPath.trim() });
+                          setIntStatus(`Uploaded to s3://${res.bucket}/${res.key}`);
+                        } catch (err) {
+                          setError(String(err));
+                        }
+                      }}
+                      className="rounded-xl border border-slate-200 bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Upload to S3
+                    </button>
+                  </div>
+                </section>
+
+                {/* 2. Label Studio Direct Push */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Label Studio Direct Push</h2>
+                    <p className="text-xs text-slate-500">Push frames + SAM 2 polygon predictions straight into your Label Studio project.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input value={lsUrl} onChange={(e) => setLsUrl(e.target.value)} placeholder="Label Studio URL (http://localhost:8080)" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input type="number" min={1} value={lsProjectId} onChange={(e) => setLsProjectId(Number(e.target.value))} placeholder="Project ID" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                  </div>
+                  <input type="password" value={lsToken} onChange={(e) => setLsToken(e.target.value)} placeholder="Label Studio API Token" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                  <input value={lsPredFile} onChange={(e) => setLsPredFile(e.target.value)} placeholder="Predictions JSON in output/ (e.g. sam2_polygons/label_studio_predictions.json)" className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs" />
+                  <button
+                    onClick={async () => {
+                      setError(null);
+                      setIntStatus(null);
+                      try {
+                        const res = await api.integrationsLabelStudioPush({ base_url: lsUrl, api_token: lsToken, project_id: lsProjectId, predictions_relative_path: lsPredFile });
+                        setIntStatus(`Pushed ${res.pushed_tasks} task(s) to Label Studio Project #${res.project_id}`);
+                      } catch (err) {
+                        setError(String(err));
+                      }
+                    }}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Push Polygons &amp; Tasks to Label Studio
+                  </button>
+                </section>
+
+                {/* 3. MLflow Tracking Server */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">MLflow Tracking Server</h2>
+                    <p className="text-xs text-slate-500">Sync any tracked Live Inference run (params, latency, FPS, confidence) to an external MLflow server.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input value={mlfUri} onChange={(e) => setMlfUri(e.target.value)} placeholder="Tracking URI (http://localhost:5000)" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input value={mlfExp} onChange={(e) => setMlfExp(e.target.value)} placeholder="Experiment Name" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                  </div>
+                  <select value={mlfRunId || (infRuns[0]?.run_id ?? '')} onChange={(e) => setMlfRunId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+                    {infRuns.length === 0 && <option value="">No inference runs logged yet</option>}
+                    {infRuns.map((r) => (
+                      <option key={r.run_id} value={r.run_id}>
+                        {r.run_name || r.run_id} — {r.model_name} ({r.metrics.mean_fps} FPS)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    disabled={!(mlfRunId || infRuns[0]?.run_id)}
+                    onClick={async () => {
+                      const targetId = mlfRunId || infRuns[0]?.run_id;
+                      if (!targetId) return;
+                      setError(null);
+                      setIntStatus(null);
+                      try {
+                        const res = await api.integrationsMlflowPush({ tracking_uri: mlfUri, experiment_name: mlfExp, run_id: targetId });
+                        setIntStatus(`Synced to MLflow run ${res.mlflow_run_id} (${res.metrics_logged} metrics, ${res.params_logged} params)`);
+                      } catch (err) {
+                        setError(String(err));
+                      }
+                    }}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    Push Run to MLflow
+                  </button>
+                </section>
+
+                {/* 4. SQL Database Connector */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">SQL Database Connector (PostgreSQL / MySQL / SQLite)</h2>
+                    <p className="text-xs text-slate-500">Export frame manifests, QC findings, and inference predictions to a portable SQLite DB or external SQLAlchemy URL.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input value={intSqlRun} onChange={(e) => setIntSqlRun(e.target.value)} placeholder="Run name" className="rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                    <input value={intSqlUrl} onChange={(e) => setIntSqlUrl(e.target.value)} placeholder="SQL URL (blank = portable SQLite)" className="rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs" />
+                  </div>
+                  <button onClick={() => setTab('dataset')} className="rounded-xl border border-slate-200 bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">
+                    Open SQL Export in Dataset &amp; QC
+                  </button>
+                </section>
+                </div>
+              </div>
+            )}
+
             {tab === 'jobs' && (
               <div className="space-y-4">
                 {jobs.length === 0 ? (
@@ -1169,6 +4154,85 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {/* Global Persistent Copilot Chat Drawer (Available on Every Tab) */}
+      {chatDrawerOpen && (
+        <aside className="flex w-96 shrink-0 flex-col border-l border-slate-200 bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div>
+              <div className="text-sm font-bold text-slate-900">VisionOps Agent</div>
+              <div className="text-[11px] text-slate-500">
+                Active tab: <strong className="text-indigo-700">{tabTitles[tab].title}</strong> · {llmModel}
+              </div>
+            </div>
+            <button onClick={() => setChatDrawerOpen(false)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100">
+              ✕
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+              Loaded context: <strong>{selected.length}</strong> video(s), <strong>{selectedImages.length}</strong> image(s). Type what you want to do in plain English.
+            </div>
+
+            {copilotPlan && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-xs">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-bold text-indigo-950">Proposed MCP Plan</span>
+                  <button
+                    onClick={async () => {
+                      const res = await api.agentExecute(copilotPlan.id, true);
+                      setCopilotDispatched(res.dispatched);
+                      setJobs((await api.jobs()).items);
+                    }}
+                    className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Approve &amp; Run
+                  </button>
+                </div>
+                <div className="space-y-1.5 font-mono text-[11px]">
+                  {copilotPlan.steps.map((s, idx) => (
+                    <div key={idx} className="rounded bg-white p-2 ring-1 ring-slate-200">
+                      <div className="font-bold text-slate-900">{idx + 1}. {s.tool}</div>
+                      <div className="mt-0.5 break-all text-[10px] text-slate-500">{JSON.stringify(s.arguments)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {copilotDispatched.length > 0 && (
+              <div className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900">
+                <div className="mb-1 font-bold">Executed via MCP:</div>
+                {copilotDispatched.map((d, i) => (
+                  <div key={i} className="font-mono text-[11px]">
+                    • {d.tool}: {d.status} {d.job_id ? `(${d.job_id.slice(0, 8)})` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-100 p-4">
+            <textarea
+              rows={2}
+              value={copilotPrompt}
+              onChange={(e) => setCopilotPrompt(e.target.value)}
+              placeholder="e.g. Extract frames at 2 fps and run dataset QC..."
+              className="w-full rounded-xl border border-slate-300 p-2.5 text-xs"
+            />
+            <button
+              onClick={async () => {
+                setCopilotDispatched([]);
+                setCopilotPlan(await api.agentPlan({ prompt: copilotPrompt, provider: llmProvider, model: llmModel, endpoint: llmEndpoint, selected_videos: selected }));
+              }}
+              className="mt-2 w-full rounded-xl bg-indigo-600 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              Plan with Agent
+            </button>
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

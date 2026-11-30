@@ -29,8 +29,9 @@ class MediaEntry:
 
 
 class SafeRootManager:
-    def __init__(self, roots: dict[str, RootConfig]) -> None:
+    def __init__(self, roots: dict[str, RootConfig], *, allow_local_absolute_paths: bool = False) -> None:
         self._roots = roots
+        self._allow_local_absolute_paths = allow_local_absolute_paths
 
     def list_roots(self) -> list[RootConfig]:
         return list(self._roots.values())
@@ -50,6 +51,11 @@ class SafeRootManager:
 
         cleaned = relative_path.strip()
         if _DRIVE_OR_UNC_RE.match(cleaned) or cleaned.startswith(("/", "\\")):
+            if require_writable and self._allow_local_absolute_paths:
+                abs_path = Path(cleaned).expanduser()
+                if ".." in abs_path.parts:
+                    raise PathSafetyError("Parent directory traversal ('..') is not allowed")
+                return abs_path.resolve()
             raise PathSafetyError("Absolute, drive, or UNC paths are not allowed")
 
         parts = Path(cleaned).parts if cleaned else ()

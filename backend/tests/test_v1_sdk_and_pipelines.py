@@ -46,12 +46,13 @@ def test_dx002_python_sdk_parity_with_api(tmp_path: Path) -> None:
 
     class _BridgeTransport(httpx.BaseTransport):
         def handle_request(self, request: httpx.Request) -> httpx.Response:
-            return tc.request(
+            r = tc.request(
                 request.method,
                 str(request.url.raw_path.decode("utf-8")),
                 content=request.content,
                 headers=dict(request.headers),
             )
+            return httpx.Response(status_code=r.status_code, headers=dict(r.headers), content=r.content)
 
     with VisionOps(base_url="http://testserver", transport=_BridgeTransport()) as sdk:
         assert sdk.health()["ready"] is True

@@ -4,26 +4,30 @@
 [![Documentation Status](https://readthedocs.org/projects/visionops-studio/badge/?version=latest)](https://visionops-studio.readthedocs.io/en/latest/?badge=latest)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-indigo.svg)](https://www.python.org/)
 [![Frontend](https://img.shields.io/badge/UI-React_%2B_TypeScript_%2B_Vite-violet.svg)](frontend/)
-[![Status](https://img.shields.io/badge/release-v1.0.0-emerald.svg)](CHANGELOG.md)
+[![Status](https://img.shields.io/badge/release-v2.0.0-emerald.svg)](CHANGELOG.md)
 
-**VisionOps Studio** is an open-source, self-hosted, performance-first computer vision engineering workspace. It replaces fragile one-off scripts with a clean browser studio, durable background worker, CLI, and lightweight Python SDK for **video frame extraction, batch image transforms, dataset splitting & QC, inference-only segmentation export (Label Studio), and post-training model conversion (PyTorch → ONNX → TensorRT)**.
+**VisionOps Studio** is an open-source, self-hosted, performance-first computer vision engineering workspace. It replaces fragile one-off scripts with a modern dark/light browser studio, durable background worker, CLI, and Python SDK (`VisionOps` / `AsyncVisionOps`) for **video & image data engineering, Auto Segment (SAM 2 / SAM 3 / DINOv3), Auto Depth (Depth Anything V2), Auto Detect (Grounding DINO / RT-DETR-Large), Live Video Inference & MLflow-style Metrics, TIDE Model Evaluation, Integrations Hub (MinIO/S3, Label Studio, MLflow, SQL), VisionOps Agent & MCP, and Conversion Studio (ONNX / PyTorch JIT / CoreML)**.
 
-> **Scope Boundary:** VisionOps Studio is strictly for **data engineering, inference-only annotation, evaluation, and post-training conversion**. It does **not** perform model training or fine-tuning.
+> **Scope Boundary:** VisionOps Studio is strictly for **data engineering, inference-only auto-labeling, live video evaluation, and post-training conversion**. It does **not** perform model training or fine-tuning.
 
 ---
 
-## Key Features (`v1.0.0`)
+## Key Features (`v2.0.0`)
 
 | Module | Capabilities |
 |---|---|
-| **Video Studio** | Streaming multi-file browser upload (UTF-8 safe, configurable size cap), subfolder path scanning, `ffprobe` stream inspection, deterministic `Every Nth Frame` & `Target FPS` extraction, safe filename sanitization, live naming preview, and atomic `manifest.json` / `manifest.csv` / `COMPLETE.json`. |
-| **Image Studio** | Visual thumbnail asset grid, EXIF orientation handling, Resize (`exact`, `fit`, `letterbox`), Rotate (`0°/90°/180°/270°`), Flip H/V, Color (`keep`/`RGB`/`grayscale`), Format (`JPG`/`PNG`/`WEBP`), and exact inverse-coordinate provenance. |
-| **Dataset Builder & QC** | Zero-copy deterministic source-grouped `train`/`val`/`test` manifest splits (preventing frame leakage) + automated unreadable/corrupt checks, exact SHA-256 duplicate detection, and edge-variance sharpness/blur scoring. |
-| **Pipelines & File Manager** | Deterministic 4-stage sequential pipeline (`Extract → Transform → QC → Split`) + dry-run batch rename plans with collision detection and two-phase atomic execution. |
-| **Segmentation & Export** | Inference-only `SegmentationAdapter` protocol, `SAM2Adapter` (optional `[gpu]` extra), honest runtime capability registry, and normalized `[0, 100]` Label Studio `polygonlabels` JSON exporter. |
-| **Conversion Studio** | Post-training PyTorch → ONNX exporter with ONNX Runtime numerical parity checks and live capability detection (`torch`, `onnx`, `onnxruntime`, `tensorrt`, `cuda`). |
-| **Durable Jobs & Storage** | SQLite (default) or PostgreSQL (`VISIONOPS_DATABASE_URL`), transactional worker leases, cancel/retry/recovery, root-scoped safe I/O (local/NAS), optional S3/MinIO connector, and stage-by-stage CLI benchmark harness. |
-| **Python SDK & Copy as Python** | Lightweight `httpx` client (`VisionOps`) with zero PyTorch/TensorRT client dependencies + 1-click **Copy as Python** in Video Studio. |
+| **Video Studio** | Streaming multi-file browser upload, `ffprobe` inspection, `Every Nth Frame` & `Target FPS` extraction, **Side-by-Side Video Compare & Hard-Frame Extractor** (`VO-048`), live preview player, and atomic manifests. |
+| **Image Studio** | Visual thumbnail asset grid, Resize (`exact`, `fit`, `letterbox`), Rotate, Flip, Color, Format (`JPG`/`PNG`/`WEBP`), **Tiling & Seeded Augmentation** (`VO-021`), and exact inverse-coordinate provenance. |
+| **Dataset & QC** | User-configurable source-grouped `train`/`val`/`test` splits, corruption/duplicate/blur QC, **Dataset Doctor** (`VO-034`), **Visual Similarity Search**, **SQL-Like Query** (`VO-038`), and **SQL Metadata Sink** (`VO-047`). |
+| **Auto Segment** | **SAM 2.1 (`.pt` & Hugging Face `.safetensors`)**, SAM 3, DINOv3 + SAM 2 selector, video frame loader, polygon/point simplification controls, colored overlay frames, and normalized Label Studio `polygonlabels` export. |
+| **Auto Depth** | **Depth Anything V2** (Relative & Metric) + custom depth upload, 16-bit lossless PNG + colorized previews (`Inferno`, `Viridis`, `Plasma`, `Magma`, `Grayscale`), and video frame loader. |
+| **Auto Detect** | **Grounding DINO Tiny** (quoted comma-separated zero-shot prompts) & **RT-DETR-Large**, custom model upload, annotated box overlays, and COCO / YOLO / Label Studio export. |
+| **Live Inference & Metrics** | Load any trained weight (`.pt`, `.onnx`, `.jit`, `.safetensors`, `.gguf`, etc.) + optional YAML/JSON/TOML config, strict vs. auto-resize input-size handling, real Ultralytics boxes+masks video playback, per-frame **CSV/JSON export**, and **Interactive Plotly Dashboard** (`VO-049`). |
+| **Model Evaluation (TIDE)** | Dedicated **TIDE** error diagnostics tab (`Cls`, `Loc`, `Both`, `Dupe`, `Bg`, `Miss`) with JSON upload, configurable IoU threshold, visual bar chart, and remediation tips (`VO-040`). |
+| **Conversion Studio** | Post-training PyTorch → **ONNX / PyTorch JIT (`.jit.pt`) / TorchScript / CoreML** with **FP32 / FP16 / INT8** precision and automatic **ONNX Runtime** verification (`VO-011`). |
+| **Integrations Hub** | 1-click **MinIO / S3** browser (download to `input/`, upload from `output/`), **Label Studio Direct Push**, **MLflow Tracking Server** sync, and **SQL** connector + `sdk.integrations.*`. |
+| **VisionOps Agent & MCP** | BYOM local/cloud LLM planner (**Ollama**, **vLLM**, **OpenAI**, **Gemini**) with mandatory approval gate, MCP discovery, **Agent Eval Arena**, **Model Advisor**, and **Active Learning** (`VO-032`–`035`). |
+| **Auto Model Bootstrap** | Zero weights packaged in git or executables — first launch automatically downloads default models into `./models/` (opt out via `VISIONOPS_SKIP_DEFAULT_MODEL_DOWNLOAD=true` or run `python -m visionops.download_models --all`). |
 
 ---
 

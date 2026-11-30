@@ -18,6 +18,9 @@ class SAM2Adapter:
         self.checkpoint_path = checkpoint_path
         self.model_cfg = model_cfg
         self._predictor: Any | None = None
+        self._auto_generator: Any | None = None
+        self._hf_model: Any | None = None
+        self._hf_device: str = "cpu"
 
     def capabilities(self) -> CapabilityManifest:
         torch_ok = False
@@ -59,11 +62,125 @@ class SAM2Adapter:
         cap = self.capabilities()
         if not cap.available:
             raise RuntimeError(cap.unavailable_reason or "SAM 2 adapter is not available")
+        import torch  # type: ignore[import-not-found]
+        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator  # type: ignore[import-not-found]
         from sam2.build_sam import build_sam2  # type: ignore[import-not-found]
         from sam2.sam2_image_predictor import SAM2ImagePredictor  # type: ignore[import-not-found]
 
-        model = build_sam2(self.model_cfg, str(self.checkpoint_path))
+        device = "cuda" if torch.cuda.is_available() else ("mps" if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available() else "cpu")
+        if self.checkpoint_path is not None and self.checkpoint_path.suffix.lower() == ".safetensors":
+            from safetensors.torch import load_file  # type: ignore[import-not-found]
+            from transformers import Sam2Config, Sam2HieraDetConfig, Sam2Model, Sam2VisionConfig  # type: ignore[import-not-found]
+
+            sd = load_file(str(self.checkpoint_path), device="cpu")
+            # Auto-detect Hiera Large (144) vs Base+/Small/Tiny (112/96) from patch_embed
+            hidden_dim = int(sd["vision_encoder.backbone.patch_embed.projection.weight"].shape[0]) if "vision_encoder.backbone.patch_embed.projection.weight" in sd else 144
+            if hidden_dim == 144:
+                backbone_cfg = Sam2HieraDetConfig(
+                    hidden_size=144,
+                    num_attention_heads=2,
+                    blocks_per_stage=[2, 6, 36, 4],
+                    embed_dim_per_stage=[144, 288, 576, 1152],
+                    num_attention_heads_per_stage=[2, 4, 8, 16],
+                    global_attention_blocks=[23, 33, 43],
+                    window_positional_embedding_background_size=[7, 7],
+                    window_size_per_stage=[8, 4, 16, 8],
+                )
+                channel_list = [1152, 576, 288, 144]
+            else:
+                backbone_cfg = Sam2HieraDetConfig(hidden_size=hidden_dim)
+                channel_list = [hidden_dim * 8, hidden_dim * 4, hidden_dim * 2, hidden_dim]
+
+            hf_cfg = Sam2Config(vision_config=Sam2VisionConfig(backbone_config=backbone_cfg, backbone_channel_list=channel_list))
+            hf_model = Sam2Model(hf_cfg)
+            hf_model.load_state_dict(sd, strict=False)
+            hf_model.eval().to(device)
+            self._hf_model = hf_model
+            self._hf_device = device
+            return
+
+        cfg_name = self.model_cfg
+        if self.checkpoint_path is not None and "sam2.1" in self.checkpoint_path.name.lower() and "sam2.1" not in cfg_name:
+            cfg_name = "configs/sam2.1/sam2.1_hiera_l.yaml"
+        model = build_sam2(cfg_name, str(self.checkpoint_path), device=device)
         self._predictor = SAM2ImagePredictor(model)
+        self._auto_generator = SAM2AutomaticMaskGenerator(model)
+
+    def predict_automatic(
+        self,
+        image_path: Path,
+        label: str = "Object",
+        *,
+        max_polygons: int = 20,
+        max_points_per_polygon: int = 24,
+    ) -> list[PolygonPrediction]:
+        if getattr(self, "_auto_generator", None) is None and getattr(self, "_hf_model", None) is None:
+            self.load()
+        import numpy as np  # type: ignore[import-not-found]
+        from PIL import Image
+
+        with Image.open(image_path) as im:
+            rgb = np.array(im.convert("RGB"))
+
+        if getattr(self, "_hf_model", None) is not None:
+            import cv2  # type: ignore[import-not-found]
+            import torch  # type: ignore[import-not-found]
+            import torch.nn.functional as F  # type: ignore[import-not-found]
+
+            h, w = rgb.shape[:2]
+            resized = cv2.resize(rgb, (1024, 1024), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            norm = (resized - mean) / std
+            pixel_values = torch.from_numpy(norm).permute(2, 0, 1).unsqueeze(0).to(self._hf_device)
+
+            grid_pts = [[[float(gx), float(gy)]] for gy in np.linspace(128, 896, 6) for gx in np.linspace(128, 896, 6)]
+            input_points = torch.tensor([grid_pts], dtype=torch.float32, device=self._hf_device)
+            input_labels = torch.ones((1, len(grid_pts), 1), dtype=torch.long, device=self._hf_device)
+
+            with torch.no_grad():
+                outputs = self._hf_model(pixel_values=pixel_values, input_points=input_points, input_labels=input_labels, multimask_output=False)
+                pred_masks = outputs.pred_masks[0, :, 0]
+                iou_scores = outputs.iou_scores[0, :, 0].detach().cpu().tolist()
+                up_masks = F.interpolate(pred_masks.unsqueeze(1), size=(h, w), mode="bilinear", align_corners=False).squeeze(1)
+                bin_masks = (up_masks > 0.0).detach().cpu().numpy()
+
+            masks = [
+                {"segmentation": m_arr, "area": int(m_arr.sum()), "predicted_iou": float(sc)}
+                for m_arr, sc in zip(bin_masks, iou_scores)
+                if int(m_arr.sum()) > 100 and float(sc) >= 0.5
+            ]
+        else:
+            masks = self._auto_generator.generate(rgb)
+        masks_sorted = sorted(masks, key=lambda m: float(m.get("predicted_iou", 0.0)), reverse=True)[: max(1, max_polygons)]
+
+        preds: list[PolygonPrediction] = []
+        for m in masks_sorted:
+            score = float(m.get("predicted_iou", 0.0))
+            seg = m.get("segmentation")
+            pts: list[tuple[float, float]] = []
+
+            if seg is not None:
+                try:
+                    import cv2  # type: ignore[import-not-found]
+                    contours, _ = cv2.findContours(seg.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    if contours:
+                        largest = max(contours, key=cv2.contourArea)
+                        peri = cv2.arcLength(largest, True)
+                        approx = cv2.approxPolyDP(largest, 0.005 * peri, True).reshape(-1, 2)
+                        if len(approx) > max_points_per_polygon:
+                            idxs = np.linspace(0, len(approx) - 1, max_points_per_polygon, dtype=int)
+                            approx = approx[idxs]
+                        pts = [(float(p[0]), float(p[1])) for p in approx]
+                except ImportError:
+                    pass
+
+            if len(pts) < 3:
+                x, y, w, h = [float(v) for v in m["bbox"]]
+                pts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+
+            preds.append(PolygonPrediction(label=label, points_xy=pts, score=score))
+        return preds
 
     def predict_box(self, image_rgb: Any, box_xyxy: list[float], label: str = "Object") -> list[PolygonPrediction]:
         if self._predictor is None:

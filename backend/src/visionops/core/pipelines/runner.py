@@ -26,12 +26,17 @@ def run_sequential_pipeline(
     output_root_alias: str,
     output_relative_dir: str,
     stages: list[dict[str, Any]],
+    output_absolute_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Execute a deterministic multi-stage pipeline without calling an LLM."""
     started = time.perf_counter()
-    base_out = roots.resolve(output_root_alias, output_relative_dir, require_writable=True)
+    if output_absolute_dir is not None:
+        base_out = output_absolute_dir.expanduser().resolve()
+        out_root_path = base_out
+    else:
+        base_out = roots.resolve(output_root_alias, output_relative_dir, require_writable=True)
+        out_root_path = roots.resolve(output_root_alias, "", require_writable=True)
     base_out.mkdir(parents=True, exist_ok=True)
-    out_root_path = roots.resolve(output_root_alias, "", require_writable=True)
 
     stage_results: list[dict[str, Any]] = []
     current_image_paths: list[tuple[Path, str]] = []
@@ -122,7 +127,7 @@ def run_sequential_pipeline(
                 val_ratio=float(params.get("val_ratio", 0.2)),
                 test_ratio=float(params.get("test_ratio", 0.1)),
                 seed=int(params.get("seed", 42)),
-                group_by_source=bool(params.get("group_by_source", True)),
+                group_by_source=bool(params.get("group_by_source", False)),
             )
             stage_results.append(
                 {

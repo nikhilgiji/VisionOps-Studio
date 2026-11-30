@@ -54,23 +54,25 @@
 
 | ID | Feature / Module | Status | Scope |
 |---|---|---|---|
-| `VO-003` / `VO-021` | Image tiling/stitching & seeded geometric/photometric/copy-paste augmentation | `planned` | Preserves synchronized mask/box coordinates |
+| `VO-003` / `VO-021` | Image tiling/stitching & seeded geometric/photometric/copy-paste augmentation | `verified` | `test_vo021_tiling_stitching_and_seeded_augmentation` |
 | `VO-012` | Calibrated INT8 TensorRT quantization | `planned` | Explicitly gated on accuracy & runtime qualification |
 | `VO-018`–`020` | Smart sampling (scene/motion/diversity), Dataset Analytics, Embedding Explorer | `planned` | Reusable local embedding cache |
 | `VO-022` / `VO-025` | Hard-example feedback loop & video mask tracking/propagation | `planned` | Human verification gate required |
 | `VO-027` | Adaptive NAS/NVMe caching & bounded stage overlap | `planned` | Driven by real NAS bottleneck measurements |
 | `VO-028` | Full signed multi-platform installer matrix (Windows MSI/EXE, Linux, macOS DMG/PKG) | `planned` | Automated CI per-OS install/uninstall checks |
-| `VO-029` / `VO-031` | Depth Calculation Module (custom/SOTA depth models) & Object Detection Module (bboxes) | `planned` | Inference-only adapters + COCO/YOLO/LS export |
-| `VO-032`–`033` | VisionOps Copilot (BYOM: Ollama/vLLM/OpenAI-compatible) & MCP Server/Client (`AG-001`–`005`, `MCP-001`–`004`) | `planned` | Shared operation registry, approval-before-execution |
-| `VO-034`–`035` | Semantic Search (`SEARCH-001`–`002`), Dataset Doctor (`DOC-001`), Advisors & Eval Arena (`PERF-001`, `EVAL-001`, `MODEL-001`, `AL-001`) | `planned` | Zero unauthorized ops in Agent Eval Arena |
+| `VO-029` / `VO-031` | Depth Calculation Module (custom/SOTA depth models) & Object Detection Module (bboxes) | `verified` | `test_v2_phase3.py` (16-bit depth PNG + manifest, COCO/YOLO/LS box exports) |
+| `VO-032`–`033` | VisionOps Copilot (BYOM: Ollama/vLLM/OpenAI-compatible) & MCP Server/Client (`AG-001`–`005`, `MCP-001`–`004`) | `verified` | `test_v2_phase4.py` (Plan + mandatory approval gate + MCP manifest discovery) |
+| `VO-034`–`035` | Semantic Search (`SEARCH-001`–`002`), Dataset Doctor (`DOC-001`), Advisors & Eval Arena (`PERF-001`, `EVAL-001`, `MODEL-001`, `AL-001`) | `verified` | `test_v2_phase2.py` + `test_v2_advisors.py` (0 unauthorized ops in Agent Eval Arena) |
 | `VO-037` | Data vs. Asset Separation & Multi-View Projections | `planned` | Zero-copy NAS references + linked multi-channel/projection views |
-| `VO-038` | SQL-Like Dataset Query Language & Custom Metadata Schemas | `planned` | Filter by tags, annotation counts, shape types, and typed custom metadata |
+| `VO-038` | SQL-Like Dataset Query Language & Custom Metadata Schemas | `verified` | `test_vo038_sql_like_dataset_query` |
 | `VO-039` | Shapes View & Shape-Level Embeddings | `planned` | Isolated cropped shape browser + shape-level similarity search |
-| `VO-040` | TIDE Error Diagnostics (Model Evaluation) | `planned` | Localization vs. classification vs. background error breakdown |
-| `VO-044` (Adv) | `AsyncVisionOps` Client, Internal Wheel Distribution & Compatibility Tests (`DX-007`, `DX-013`–`DX-014`) | `planned` | Non-blocking async client + versioned wheel + SDK/server compat suite |
+| `VO-040` | TIDE Error Diagnostics (Model Evaluation) | `verified` | `test_vo040_tide_error_diagnostics` (TP, Cls, Loc, Dupe, Bg, Missed) |
+| `VO-044` (Adv) | `AsyncVisionOps` Client, Internal Wheel Distribution & Compatibility Tests (`DX-007`, `DX-013`–`DX-014`) | `partial` | `AsyncVisionOps` `verified` (`test_dx007_async_visionops_client`); wheel dist `planned` |
 | `VO-045` | Programmatic Pipeline Builder, Agent SDK, Jupyter Helpers & Copy as Python (`DX-008`–`DX-011`) | `planned` | Pipeline round-trip with GUI, DataFrame reports, secret-free code export |
 | `VO-046` | Developer Hub & API Usage Analytics (`DX-012`, `DX-016`) | `planned` | MkDocs/OpenAPI explorer, credential/MCP guides, privacy-safe usage metrics |
-| `VO-047` | SQL Metadata Sink & External SQL Connector | `planned` | Export per-frame metadata, QC findings, and inference predictions to portable output `.sqlite` DB or external PostgreSQL/MySQL/SQL Server |
+| `VO-047` | SQL Metadata Sink & External SQL Connector | `verified` | `test_vo047_sql_metadata_sink_export` (portable `.sqlite` + external SQL URLs) |
+| `VO-048` | Side-by-Side Video Comparison & Hard-Frame Extractor | `verified` | `test_vo048_hard_frame_extraction_with_prefix_and_folder` + dual-video UI |
+| `VO-049` | Live Video Inference & MLflow-Style Metrics Studio | `verified` | `test_vo049_live_video_inference_and_mlflow_run_tracking` + `Live Inference & Metrics` UI tab |
 
 ---
 

@@ -201,6 +201,53 @@ class _JobsNamespace:
         return self._client._request("POST", f"/api/v1/jobs/{job_id}/retry")["job"]
 
 
+class _IntegrationsNamespace:
+    def __init__(self, client: VisionOps) -> None:
+        self._client = client
+
+    def s3_list(self, *, bucket: str, endpoint_url: str | None = None, access_key: str | None = None, secret_key: str | None = None, prefix: str = "") -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/integrations/s3/list",
+            json={"bucket": bucket, "endpoint_url": endpoint_url, "access_key": access_key, "secret_key": secret_key, "prefix": prefix},
+        )
+
+    def s3_download(self, *, bucket: str, key: str, target_root_alias: str = "input", target_relative_path: str | None = None, endpoint_url: str | None = None, access_key: str | None = None, secret_key: str | None = None) -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/integrations/s3/download",
+            json={"bucket": bucket, "key": key, "target_root_alias": target_root_alias, "target_relative_path": target_relative_path, "endpoint_url": endpoint_url, "access_key": access_key, "secret_key": secret_key},
+        )
+
+    def s3_upload(self, *, bucket: str, source_relative_path: str, key: str | None = None, source_root_alias: str = "output", endpoint_url: str | None = None, access_key: str | None = None, secret_key: str | None = None) -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/integrations/s3/upload",
+            json={"bucket": bucket, "source_root_alias": source_root_alias, "source_relative_path": source_relative_path, "key": key, "endpoint_url": endpoint_url, "access_key": access_key, "secret_key": secret_key},
+        )
+
+    def push_label_studio(self, *, base_url: str, api_token: str, project_id: int, predictions_relative_path: str | None = None, tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/integrations/label-studio/push",
+            json={"base_url": base_url, "api_token": api_token, "project_id": project_id, "predictions_relative_path": predictions_relative_path, "tasks": tasks},
+        )
+
+    def push_mlflow(self, *, tracking_uri: str, run_id: str, experiment_name: str = "VisionOps-Studio") -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/integrations/mlflow/push",
+            json={"tracking_uri": tracking_uri, "experiment_name": experiment_name, "run_id": run_id},
+        )
+
+    def export_sql(self, *, run_name: str, output_relative_dir: str = "sql_export", connection_url: str | None = None, frame_records: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return self._client._request(
+            "POST",
+            "/api/v1/sql/export-manifest",
+            json={"run_name": run_name, "output_relative_dir": output_relative_dir, "connection_url": connection_url, "frame_records": frame_records or []},
+        )
+
+
 class VisionOps:
     """Synchronous client for VisionOps Studio REST API."""
 
@@ -220,6 +267,7 @@ class VisionOps:
         self.images = _ImagesNamespace(self)
         self.datasets = _DatasetsNamespace(self)
         self.jobs = _JobsNamespace(self)
+        self.integrations = _IntegrationsNamespace(self)
 
     @classmethod
     def from_env(cls) -> VisionOps:

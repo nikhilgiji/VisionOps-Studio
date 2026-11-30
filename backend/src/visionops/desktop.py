@@ -7,14 +7,17 @@ Starts the durable background worker thread, launches FastAPI + built React UI o
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
 from visionops.api.app import create_app
 from visionops.config import Settings
+from visionops.download_models import main as download_models_main
 from visionops.jobs.worker import run_worker_loop
 
 
@@ -23,10 +26,30 @@ def _open_browser_later(url: str, delay: float = 1.5) -> None:
     webbrowser.open(url)
 
 
+def _ensure_default_models_background(models_dir: Path) -> None:
+    """Download default foundation models into ./models/ on first launch if missing."""
+    if os.environ.get("VISIONOPS_SKIP_DEFAULT_MODEL_DOWNLOAD", "").lower() in {"1", "true", "yes"}:
+        return
+    try:
+        logging.getLogger("visionops.desktop").info("Checking/downloading default models in %s ...", models_dir)
+        download_models_main(["--models-dir", str(models_dir), "--all"])
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("visionops.desktop").warning("Default model bootstrap skipped/failed: %s", exc)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings()
     settings.ensure_local_dirs()
+
+    models_dir = Path("./models").resolve()
+    models_dir.mkdir(parents=True, exist_ok=True)
+    threading.Thread(
+        target=_ensure_default_models_background,
+        args=(models_dir,),
+        daemon=True,
+        name="visionops-model-bootstrap",
+    ).start()
 
     worker_thread = threading.Thread(
         target=run_worker_loop,
