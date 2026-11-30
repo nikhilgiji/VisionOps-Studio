@@ -38,9 +38,19 @@ def _ensure_default_models_background(models_dir: Path) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings()
     settings.ensure_local_dirs()
+    log_file = settings.state_dir.resolve() / "visionops_diagnostics.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(log_file, encoding="utf-8"),
+        ],
+    )
+    logging.getLogger("visionops.desktop").info("Diagnostic log file active: %s", log_file)
 
     models_dir = Path("./models").resolve()
     models_dir.mkdir(parents=True, exist_ok=True)

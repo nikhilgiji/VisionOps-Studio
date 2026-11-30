@@ -750,6 +750,13 @@ export default function App() {
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Root-Scoped Safe I/O
             </span>
             <a
+              href="/api/v1/diagnostics/logs/export"
+              download="visionops_diagnostics.log"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-600" /> Export Logs
+            </a>
+            <a
               href="https://visionops-studio.readthedocs.io/en/latest/?badge=latest"
               target="_blank"
               rel="noreferrer"

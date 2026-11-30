@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import sys
 from dataclasses import asdict
@@ -250,6 +251,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Persistent diagnostic log file (var/state/visionops_diagnostics.log)
+    diag_log_path = cfg.state_dir.resolve() / "visionops_diagnostics.log"
+    diag_log_path.parent.mkdir(parents=True, exist_ok=True)
+    diag_logger = logging.getLogger("visionops.diagnostics")
+    if not any(isinstance(h, logging.FileHandler) and Path(getattr(h, "baseFilename", "")) == diag_log_path for h in diag_logger.handlers):
+        fh = logging.FileHandler(diag_log_path, encoding="utf-8")
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        diag_logger.addHandler(fh)
+        diag_logger.setLevel(logging.INFO)
+
+    @app.middleware("http")
+    async def diagnostic_logging_middleware(request: Request, call_next):
+        import time as _time
+        import traceback as _tb
+
+        t0 = _time.perf_counter()
+        try:
+            response = await call_next(request)
+            elapsed_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+            if request.url.path.startswith("/api/"):
+                lvl = logging.ERROR if response.status_code >= 500 else (logging.WARNING if response.status_code >= 400 else logging.INFO)
+                diag_logger.log(lvl, "%s %s -> %s (%.1f ms)", request.method, request.url.path, response.status_code, elapsed_ms)
+            return response
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+            diag_logger.error("UNHANDLED %s %s (%.1f ms): %s\n%s", request.method, request.url.path, elapsed_ms, exc, _tb.format_exc())
+            raise
+
+    @app.get("/api/v1/diagnostics/logs/export")
+    def export_diagnostic_logs():
+        from fastapi.responses import PlainTextResponse
+
+        content = diag_log_path.read_text(encoding="utf-8", errors="replace") if diag_log_path.exists() else "No logs recorded yet.\n"
+        return PlainTextResponse(
+            content=content,
+            media_type="text/plain",
+            headers={"Content-Disposition": 'attachment; filename="visionops_diagnostics.log"'},
+        )
 
     @app.get("/api/v1/health/live")
     def health_live() -> dict:
