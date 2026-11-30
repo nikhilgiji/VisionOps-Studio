@@ -1,0 +1,45 @@
+# VisionOps Studio — Windows Post-Install Bootstrap Script
+# Installs isolated Python 3.12 + PyTorch + Ultralytics + Transformers + ONNX + SAM 2 + Default Models
+param(
+    [string]$InstallDir = "$PSScriptRoot"
+)
+
+$ErrorActionPreference = "Stop"
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "  VisionOps Studio V2.0 — Installing AI Runtime & Models" -ForegroundColor Cyan
+Write-Host "============================================================" -ForegroundColor Cyan
+
+Set-Location $InstallDir
+
+# 1. Ensure uv (fast Python & package manager) is available
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+    Write-Host "[1/4] Installing uv package manager..." -ForegroundColor Yellow
+    irm https://astral.sh/uv/install.ps1 | iex
+    $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+}
+
+# 2. Create isolated Python 3.12 virtual environment
+if (-not (Test-Path "$InstallDir\.venv\Scripts\python.exe")) {
+    Write-Host "[2/4] Creating isolated Python 3.12 environment..." -ForegroundColor Yellow
+    uv venv --python 3.12 "$InstallDir\.venv"
+}
+
+# 3. Install VisionOps Studio + full AI stack (PyTorch, Ultralytics, Transformers, ONNX, OpenCV, SAM 2)
+Write-Host "[3/4] Installing PyTorch, Ultralytics, Transformers, ONNX Runtime, OpenCV, and SAM 2..." -ForegroundColor Yellow
+uv pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+    "$InstallDir" `
+    torch torchvision `
+    ultralytics `
+    transformers `
+    safetensors `
+    huggingface-hub `
+    onnx onnxruntime `
+    opencv-python-headless `
+    "git+https://github.com/facebookresearch/sam2.git"
+
+# 4. Download default open-source models into ./models/
+Write-Host "[4/4] Downloading default open-source models (SAM 2.1, Depth Anything V2, Grounding DINO, RT-DETR-Large)..." -ForegroundColor Yellow
+& "$InstallDir\.venv\Scripts\python.exe" -m visionops.download_models --models-dir "$InstallDir\models" --only all
+
+Write-Host ""
+Write-Host "VisionOps Studio installation complete! Launching app..." -ForegroundColor Green

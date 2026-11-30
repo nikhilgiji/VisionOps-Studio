@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
 import webbrowser
@@ -39,6 +40,18 @@ def _ensure_default_models_background(models_dir: Path) -> None:
 
 
 def main() -> None:
+    # If launched from PyInstaller wrapper next to an installed .venv (Windows Inno Setup),
+    # delegate to the full AI-enabled .venv Python so PyTorch/SAM2/Ultralytics/ONNX are available.
+    if getattr(sys, "frozen", False) and os.environ.get("VISIONOPS_DELEGATED_VENV") != "1":
+        exe_dir = Path(sys.executable).resolve().parent
+        venv_py = exe_dir / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+        if venv_py.exists():
+            import subprocess
+
+            env = os.environ.copy()
+            env["VISIONOPS_DELEGATED_VENV"] = "1"
+            raise SystemExit(subprocess.call([str(venv_py), "-m", "visionops.desktop"], cwd=str(exe_dir), env=env))
+
     # Single-user desktop executable allows full local output paths (e.g. C:\Users\...\out) as well as relative paths
     os.environ.setdefault("VISIONOPS_ALLOW_LOCAL_ABSOLUTE_PATHS", "true")
     settings = Settings()
