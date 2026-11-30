@@ -10,6 +10,8 @@
 
 > **Scope Boundary:** VisionOps Studio is strictly for **data engineering, inference-only auto-labeling, live video evaluation, and post-training conversion**. It does **not** perform model training or fine-tuning.
 
+![VisionOps Studio Dashboard](docs/assets/dashboard-ui.png)
+
 ---
 
 ## Key Features (`v2.0.0`)
