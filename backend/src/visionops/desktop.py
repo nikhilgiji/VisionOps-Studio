@@ -77,6 +77,12 @@ def main() -> None:
     settings.ensure_local_dirs()
     log_file = settings.state_dir.resolve() / "visionops_diagnostics.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    # Under Windows pythonw.exe / --noconsole, sys.stdout and sys.stderr are None,
+    # which causes uvicorn's default formatter (.isatty()) and StreamHandler to crash.
+    if sys.stdout is None:
+        sys.stdout = open(log_file, "a", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(log_file, "a", encoding="utf-8")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -130,7 +136,7 @@ def main() -> None:
             server_thread = threading.Thread(
                 target=uvicorn.run,
                 args=(app,),
-                kwargs={"host": settings.host, "port": settings.port},
+                kwargs={"host": settings.host, "port": settings.port, "log_config": None},
                 daemon=True,
                 name="visionops-api",
             )
