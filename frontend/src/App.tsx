@@ -36,6 +36,51 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function FolderPickerInput({
+  value,
+  onChange,
+  placeholder,
+  title = 'Select Folder',
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  placeholder?: string;
+  title?: string;
+}) {
+  const [picking, setPicking] = useState(false);
+  return (
+    <div className="flex gap-1.5">
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800"
+      />
+      <button
+        type="button"
+        disabled={picking}
+        onClick={async () => {
+          setPicking(true);
+          try {
+            const res = await api.pickFolder(title);
+            if (!res.cancelled && res.path) onChange(res.path);
+          } catch {
+            // ignore picker errors
+          } finally {
+            setPicking(false);
+          }
+        }}
+        title={title}
+        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+      >
+        <FolderOpen className="h-3.5 w-3.5" />
+        {picking ? '...' : 'Browse'}
+      </button>
+    </div>
+  );
+}
+
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
     completed: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20',
@@ -1147,7 +1192,7 @@ export default function App() {
 
                       <div>
                         <label className="mb-1.5 block text-xs font-semibold text-slate-700">Output Directory</label>
-                        <input type="text" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
+                        <FolderPickerInput value={outputDir} onChange={setOutputDir} placeholder="dataset_run_01" title="Select Video Studio Output Folder" />
                       </div>
 
                       <div className="grid grid-cols-3 gap-2">
@@ -1487,7 +1532,7 @@ export default function App() {
                       </div>
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-slate-700">Output Directory</label>
-                        <input type="text" value={imgOutputDir} onChange={(e) => setImgOutputDir(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
+                        <FolderPickerInput value={imgOutputDir} onChange={setImgOutputDir} placeholder="image_studio_run_01" title="Select Image Studio Output Folder" />
                       </div>
                       <button
                         onClick={handleSubmitImage}
@@ -1689,7 +1734,7 @@ export default function App() {
                       </label>
                     </div>
                     <div className="flex gap-2">
-                      <input type="text" value={splitOutDir} onChange={(e) => setSplitOutDir(e.target.value)} placeholder="Output folder" className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      <FolderPickerInput value={splitOutDir} onChange={setSplitOutDir} placeholder="dataset_split_01" title="Select Dataset Split Output Folder" />
                       <button
                         disabled={selectedImages.length === 0}
                         onClick={async () => {
@@ -1885,7 +1930,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Output Folder (under output/)</label>
-                      <input type="text" value={pipeOutDir} onChange={(e) => setPipeOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                      <FolderPickerInput value={pipeOutDir} onChange={setPipeOutDir} placeholder="pipeline_run_01" title="Select Pipeline Output Folder" />
                     </div>
                   </div>
 
@@ -2169,7 +2214,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/)</label>
-                      <input type="text" value={samOutDir} onChange={(e) => setSamOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+                      <FolderPickerInput value={samOutDir} onChange={setSamOutDir} placeholder="sam2_polygons" title="Select Auto Segment Output Folder" />
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 mb-4">
@@ -2425,12 +2470,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Output Folder (output/)</label>
-                      <input
-                        value={infOutputDir}
-                        onChange={(e) => setInfOutputDir(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900"
-                        placeholder="inference_runs"
-                      />
+                      <FolderPickerInput value={infOutputDir} onChange={setInfOutputDir} placeholder="inference_runs" title="Select Live Inference Output Folder" />
                     </div>
                     <div className="flex items-end text-[11px] text-slate-500">
                       {infSelectedConfig
@@ -2895,7 +2935,7 @@ export default function App() {
                     </div>
                     <div className="sm:col-span-2">
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/ or full path)</label>
-                      <input value={depthOutDir} onChange={(e) => setDepthOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="depth_maps" />
+                      <FolderPickerInput value={depthOutDir} onChange={setDepthOutDir} placeholder="depth_maps" title="Select Auto Depth Output Folder" />
                     </div>
                   </div>
 
@@ -3080,7 +3120,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder (output/ or full path)</label>
-                      <input value={detOutDir} onChange={(e) => setDetOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="grounding_dino_boxes" />
+                      <FolderPickerInput value={detOutDir} onChange={setDetOutDir} placeholder="grounding_dino_boxes" title="Select Auto Detect Output Folder" />
                     </div>
                   </div>
 
@@ -3456,7 +3496,7 @@ export default function App() {
                     </div>
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Output Folder</label>
-                      <input value={convOutDir} onChange={(e) => setConvOutDir(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" placeholder="converted_models" />
+                      <FolderPickerInput value={convOutDir} onChange={setConvOutDir} placeholder="converted_models" title="Select Conversion Output Folder" />
                     </div>
                   </div>
 

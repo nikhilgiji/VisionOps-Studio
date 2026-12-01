@@ -45,10 +45,15 @@ Write-Host "[3/4] Installing PyTorch, Ultralytics, Transformers, ONNX Runtime, O
     onnx onnxruntime `
     opencv-python-headless
 
-# 4. Download default open-source models into ./models/
-Write-Host "[4/4] Downloading default open-source models (SAM 2, Depth Anything V2, Grounding DINO, RT-DETR-Large)..." -ForegroundColor Yellow
+# 4. Pre-download FFmpeg and ffprobe permanently into .venv
+Write-Host "[4/5] Installing FFmpeg and ffprobe..." -ForegroundColor Yellow
+& "$InstallDir\.venv\Scripts\python.exe" -c "import static_ffmpeg; static_ffmpeg.add_paths()"
+
+# 5. Download default open-source models into ./models/
+Write-Host "[5/5] Downloading default open-source models (SAM 2, Depth Anything V2, Grounding DINO, RT-DETR-Large)..." -ForegroundColor Yellow
 & "$InstallDir\.venv\Scripts\python.exe" -m visionops.download_models --models-dir "$InstallDir\models" --only all
 
+New-Item -ItemType File -Force -Path "$InstallDir\var\state\.bootstrap_complete" | Out-Null
 Write-Host ""
 Write-Host "VisionOps Studio installation complete! Log saved to var\state\bootstrap_install.log" -ForegroundColor Green
 Stop-Transcript

@@ -49,9 +49,9 @@ class SafeRootManager:
         if "\x00" in relative_path or any(ord(c) < 32 for c in relative_path):
             raise PathSafetyError("Control characters are not allowed in paths")
 
-        cleaned = relative_path.strip()
-        if _DRIVE_OR_UNC_RE.match(cleaned) or cleaned.startswith(("/", "\\")):
-            if require_writable and self._allow_local_absolute_paths:
+        cleaned = relative_path.strip().strip('"').strip("'")
+        if _DRIVE_OR_UNC_RE.match(cleaned) or cleaned.startswith(("/", "\\", "~")):
+            if self._allow_local_absolute_paths:
                 abs_path = Path(cleaned).expanduser()
                 if ".." in abs_path.parts:
                     raise PathSafetyError("Parent directory traversal ('..') is not allowed")

@@ -104,7 +104,7 @@ class RenamePlanRequest(BaseModel):
 class DatasetSplitRequest(BaseModel):
     input_root_alias: str = "output"
     output_root_alias: str = "output"
-    output_relative_dir: str = Field(min_length=1, max_length=120)
+    output_relative_dir: str = Field(min_length=1, max_length=1024)
     relative_paths: list[str] = Field(min_length=1, max_length=5000)
     train_ratio: float = Field(default=0.7, ge=0.0, le=1.0)
     val_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
@@ -131,7 +131,7 @@ class PipelineRunRequest(BaseModel):
     source_video_path: str | None = None
     source_folder: str | None = None
     output_root_alias: str = "output"
-    output_relative_dir: str = Field(min_length=1, max_length=120)
+    output_relative_dir: str = Field(min_length=1, max_length=1024)
     stages: list[PipelineStagePayload] = Field(min_length=1, max_length=10)
 
 
@@ -214,7 +214,7 @@ class JobCreateRequest(BaseModel):
     operation: Literal["video.extract", "image.transform"] = "video.extract"
     input_root_alias: str = "input"
     output_root_alias: str = "output"
-    output_relative_dir: str = Field(min_length=1, max_length=120)
+    output_relative_dir: str = Field(min_length=1, max_length=1024)
     source_paths: list[str] = Field(min_length=1, max_length=500)
     # Video extraction fields
     mode: Literal["every_nth", "fps"] = "every_nth"
@@ -294,6 +294,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/health/live")
     def health_live() -> dict:
         return {"status": "ok", "version": __version__}
+
+    @app.post("/api/v1/system/pick-folder")
+    def pick_local_folder(payload: dict | None = None) -> dict:
+        import subprocess
+
+        title = str((payload or {}).get("title") or "Select Folder").replace('"', "").replace("'", "")
+        selected = ""
+        try:
+            if sys.platform == "darwin":
+                res = subprocess.run(
+                    ["osascript", "-e", f'POSIX path of (choose folder with prompt "{title}")'],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if res.returncode == 0:
+                    selected = res.stdout.strip().rstrip("/")
+            elif os.name == "nt":
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; "
+                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    f'$dlg.Description = "{title}"; '
+                    "$dlg.UseDescriptionForTitle = $true; "
+                    "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+                )
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    creationflags=creationflags,
+                )
+                if res.returncode == 0:
+                    selected = res.stdout.strip()
+            else:
+                if shutil.which("zenity"):
+                    res = subprocess.run(
+                        ["zenity", "--file-selection", "--directory", f"--title={title}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if res.returncode == 0:
+                        selected = res.stdout.strip()
+                elif shutil.which("kdialog"):
+                    res = subprocess.run(
+                        ["kdialog", "--getexistingdirectory", str(Path.home()), "--title", title],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if res.returncode == 0:
+                        selected = res.stdout.strip()
+                else:
+                    tk_code = f'import tkinter as tk; from tkinter import filedialog; r=tk.Tk(); r.withdraw(); print(filedialog.askdirectory(title="{title}") or "")'
+                    res = subprocess.run([sys.executable, "-c", tk_code], capture_output=True, text=True, timeout=120)
+                    if res.returncode == 0:
+                        selected = res.stdout.strip()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"Folder picker failed: {exc}") from exc
+
+        return {"path": selected, "cancelled": not bool(selected)}
 
     @app.get("/api/v1/health/ready")
     def health_ready() -> dict:

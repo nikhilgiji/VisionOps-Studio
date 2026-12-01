@@ -237,6 +237,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  pickFolder: (title?: string) =>
+    req<{ path: string; cancelled: boolean }>('/api/v1/system/pick-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: title || 'Select Folder' }),
+    }),
   depthModels: () =>
     req<{ models: { model_id: string; display_name: string; depth_type: string; available: boolean; unavailable_reason: string | null }[] }>('/api/v1/depth/models'),
   runDepthPredict: (payload: Record<string, unknown>) =>

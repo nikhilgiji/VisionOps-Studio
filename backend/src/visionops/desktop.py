@@ -44,18 +44,32 @@ def main() -> None:
     # delegate to the full AI-enabled .venv Python so PyTorch/SAM2/Ultralytics/ONNX are available.
     if getattr(sys, "frozen", False) and os.environ.get("VISIONOPS_DELEGATED_VENV") != "1":
         exe_dir = Path(sys.executable).resolve().parent
+        venv_pyw = exe_dir / ".venv" / "Scripts" / "pythonw.exe"
         venv_py = exe_dir / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
         bootstrap_ps1 = exe_dir / "bootstrap_runtime.ps1"
         if not venv_py.exists() and os.name == "nt" and bootstrap_ps1.exists():
             import subprocess
 
-            subprocess.call(["powershell.exe", "-ExecutionPolicy", "Bypass", "-File", str(bootstrap_ps1), "-InstallDir", str(exe_dir)], cwd=str(exe_dir))
-        if venv_py.exists():
+            subprocess.call(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(bootstrap_ps1), "-InstallDir", str(exe_dir)],
+                cwd=str(exe_dir),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        target_py = venv_pyw if (os.name == "nt" and venv_pyw.exists()) else venv_py
+        if target_py.exists():
             import subprocess
 
             env = os.environ.copy()
             env["VISIONOPS_DELEGATED_VENV"] = "1"
-            raise SystemExit(subprocess.call([str(venv_py), "-m", "visionops.desktop"], cwd=str(exe_dir), env=env))
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            raise SystemExit(
+                subprocess.call(
+                    [str(target_py), "-m", "visionops.desktop"],
+                    cwd=str(exe_dir),
+                    env=env,
+                    creationflags=creationflags,
+                )
+            )
 
     # Single-user desktop executable allows full local output paths (e.g. C:\Users\...\out) as well as relative paths
     os.environ.setdefault("VISIONOPS_ALLOW_LOCAL_ABSOLUTE_PATHS", "true")
@@ -86,12 +100,14 @@ def main() -> None:
 
     models_dir = Path("./models").resolve()
     models_dir.mkdir(parents=True, exist_ok=True)
-    threading.Thread(
-        target=_ensure_default_models_background,
-        args=(models_dir,),
-        daemon=True,
-        name="visionops-model-bootstrap",
-    ).start()
+    bootstrap_marker = settings.state_dir.resolve() / ".bootstrap_complete"
+    if not bootstrap_marker.exists():
+        threading.Thread(
+            target=_ensure_default_models_background,
+            args=(models_dir,),
+            daemon=True,
+            name="visionops-model-bootstrap",
+        ).start()
 
     worker_thread = threading.Thread(
         target=run_worker_loop,
