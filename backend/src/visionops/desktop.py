@@ -39,6 +39,48 @@ def _ensure_default_models_background(models_dir: Path) -> None:
         logging.getLogger("visionops.desktop").warning("Default model bootstrap skipped/failed: %s", exc)
 
 
+def _resolve_stable_app_base_dir() -> Path:
+    """Return a consistent, writable base directory regardless of launch working directory."""
+    env_home = os.environ.get("VISIONOPS_APP_HOME")
+    if env_home:
+        base = Path(env_home).expanduser().resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    # If running inside an installed app folder (next to .venv or bootstrap_runtime.ps1) and writable, use it
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        try:
+            probe = exe_dir / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return exe_dir
+        except OSError:
+            pass
+    elif os.environ.get("VISIONOPS_DELEGATED_VENV") == "1":
+        cwd = Path.cwd().resolve()
+        if (cwd / ".venv").exists() or (cwd / "bootstrap_runtime.ps1").exists():
+            try:
+                probe = cwd / ".write_probe"
+                probe.write_text("ok", encoding="utf-8")
+                probe.unlink(missing_ok=True)
+                return cwd
+            except OSError:
+                pass
+
+    # Fallback: OS-standard writable per-user app data directory (or cwd if running in a source checkout)
+    cwd = Path.cwd().resolve()
+    if (cwd / "pyproject.toml").exists() and (cwd / "backend").exists():
+        return cwd
+    if os.name == "nt":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        base = local_app / "VisionOpsStudio"
+    else:
+        base = Path.home() / ".visionops_studio"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 def main() -> None:
     # If launched from PyInstaller wrapper next to an installed .venv (Windows Inno Setup),
     # delegate to the full AI-enabled .venv Python so PyTorch/SAM2/Ultralytics/ONNX are available.
@@ -71,8 +113,13 @@ def main() -> None:
                 )
             )
 
-    # Single-user desktop executable allows full local output paths (e.g. C:\Users\...\out) as well as relative paths
+    # Pin stable, writable workspace directories regardless of shortcut / Explorer launch CWD
+    base_dir = _resolve_stable_app_base_dir()
     os.environ.setdefault("VISIONOPS_ALLOW_LOCAL_ABSOLUTE_PATHS", "true")
+    os.environ.setdefault("VISIONOPS_INPUT_ROOT", str(base_dir / "data" / "input"))
+    os.environ.setdefault("VISIONOPS_OUTPUT_ROOT", str(base_dir / "data" / "output"))
+    os.environ.setdefault("VISIONOPS_STATE_DIR", str(base_dir / "var" / "state"))
+    os.environ.setdefault("VISIONOPS_MODELS_DIR", str(base_dir / "models"))
     settings = Settings()
     settings.ensure_local_dirs()
     log_file = settings.state_dir.resolve() / "visionops_diagnostics.log"
@@ -104,7 +151,7 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001
             logging.getLogger("visionops.desktop").warning("Automatic FFmpeg bootstrap failed: %s", exc)
 
-    models_dir = Path("./models").resolve()
+    models_dir = settings.models_dir.resolve()
     models_dir.mkdir(parents=True, exist_ok=True)
     bootstrap_marker = settings.state_dir.resolve() / ".bootstrap_complete"
     if not bootstrap_marker.exists():

@@ -103,6 +103,16 @@ def list_local_weight_files(models_dir: Path) -> list[dict[str, Any]]:
                     "format": p.suffix.lower().lstrip("."),
                 }
             )
+        elif p.is_dir() and "depth" in p.name.lower() and (p / "config.json").exists():
+            size_bytes = sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+            items.append(
+                {
+                    "name": p.name,
+                    "size_bytes": size_bytes,
+                    "size_mb": round(size_bytes / (1024 * 1024), 2),
+                    "format": "hf",
+                }
+            )
     return items
 
 
@@ -352,26 +362,40 @@ def run_video_inference_session(
     effective_w = target_w if needs_resize and target_w else native_w
     effective_h = target_h if needs_resize and target_h else native_h
 
-    # Attempt to load real Ultralytics YOLO model when a local weight file is selected
+    # Attempt to load real Ultralytics YOLO or DepthPredictor when a local weight/model is selected
     yolo_model = None
     yolo_device = None
+    depth_predictor = None
     runtime_backend = "builtin_telemetry_probe"
     runtime_note: str | None = None
     is_depth_run = task == "depth" or "depth" in model_name.lower()
-    if model_name != "builtin_telemetry_probe" and models_dir is not None and not is_depth_run:
+    if is_depth_run:
+        from visionops.core.depth.estimator import DepthPredictor, save_depth_visuals
+
+        try:
+            depth_predictor = DepthPredictor(model_name, models_dir or Path("./models"))
+            runtime_backend = depth_predictor.backend_name
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"Depth model '{model_name}' failed to load: {exc}") from exc
+    elif model_name != "builtin_telemetry_probe" and models_dir is not None:
         candidate = models_dir / model_name
         yolo_model, yolo_device, load_err = _try_load_ultralytics(candidate)
         if yolo_model is not None:
             runtime_backend = f"ultralytics_yolo ({yolo_device})"
+        elif candidate.exists() and candidate.is_file():
+            raise ValueError(
+                load_err or f"Weight '{model_name}' exists in {models_dir} but could not be loaded by Ultralytics/PyTorch."
+            )
         else:
             runtime_backend = "telemetry_probe_fallback"
-            runtime_note = load_err or f"Weight '{model_name}' not loaded by Ultralytics; using telemetry probe."
-    elif is_depth_run:
-        runtime_backend = "depth_colormap_estimator"
+            runtime_note = load_err or f"Weight '{model_name}' not found locally; running telemetry probe."
 
     annotated_dir = run_dir / "annotated"
-    if yolo_model is not None or is_depth_run:
+    depth_16_dir = run_dir / "depth_16bit"
+    if yolo_model is not None or depth_predictor is not None:
         annotated_dir.mkdir(parents=True, exist_ok=True)
+    if depth_predictor is not None:
+        depth_16_dir.mkdir(parents=True, exist_ok=True)
 
     series: list[dict[str, Any]] = []
     latencies: list[float] = []
@@ -418,23 +442,19 @@ def run_video_inference_session(
             # Render bounding boxes & segmentation masks according to config (default: both True)
             ann_bgr = r0.plot(boxes=plot_boxes, masks=plot_masks)
             cv2.imwrite(str(annotated_dir / f"ann_{idx:05d}.jpg"), ann_bgr)
-        elif is_depth_run:
-            import cv2
-            import numpy as np
+        elif depth_predictor is not None:
+            import shutil
 
             with Image.open(fpath) as im:
                 proc_im = _resize_frame(im.convert("RGB"), target_w, target_h, resize_mode) if (needs_resize and target_w and target_h) else im.convert("RGB")
-                rgb = np.array(proc_im)
-            gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-            blur = cv2.GaussianBlur(gray, (15, 15), 0)
-            d_min, d_max = float(blur.min()), float(blur.max())
-            norm = (blur - d_min) / (d_max - d_min + 1e-6)
-            depth_8 = np.clip(norm * 255.0, 0, 255).astype(np.uint8)
-            depth_bgr = cv2.applyColorMap(depth_8, cv2.COLORMAP_INFERNO)
-            annotated_dir.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(annotated_dir / f"ann_{idx:05d}.jpg"), depth_bgr)
+            depth_f32 = depth_predictor.predict(proc_im)
+            raw_16_path, color_path, d_min, d_max = save_depth_visuals(
+                depth_f32, depth_16_dir, f"depth_{idx:05d}", colormap_name="inferno"
+            )
+            shutil.copy2(color_path, annotated_dir / f"ann_{idx:05d}.jpg")
+            color_path.unlink(missing_ok=True)
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            est_conf = round(float(norm.mean()), 3)
+            est_conf = round(float(d_max - d_min), 3)
             dets = 1
             class_counts["depth_map"] += 1
         else:
@@ -465,8 +485,7 @@ def run_video_inference_session(
         )
 
     annotated_video_rel: str | None = None
-    is_depth_run = task == "depth" or "depth" in model_name.lower()
-    if yolo_model is not None or is_depth_run:
+    if yolo_model is not None or depth_predictor is not None:
         out_mp4 = run_dir / "annotated_preview.mp4"
         if _stitch_annotated_video(annotated_dir, out_mp4, fps=8):
             annotated_video_rel = f"{output_relative_dir.strip('/')}/{run_id}/annotated_preview.mp4"

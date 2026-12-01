@@ -3,7 +3,7 @@
 Weights are NEVER packaged into the repository or release binaries; users run:
     visionops-download-models
 or:
-    python -m visionops.cli.download_models --all
+    python -m visionops.download_models --only all
 """
 
 from __future__ import annotations
@@ -33,14 +33,14 @@ DEFAULT_MODELS = {
         "description": "DINOv3 ViT-L/16 (Auto Segment · DINOv3 + SAM 2 · requires HF_TOKEN)",
     },
     "depth": {
-        "filename": "depth_anything_v2_vits.pth",
-        "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small/resolve/main/depth_anything_v2_vits.pth",
-        "description": "Depth Anything V2 Small (Auto Depth · Relative)",
+        "hf_repo": "depth-anything/Depth-Anything-V2-Small-hf",
+        "local_dir": "depth-anything-v2-small-hf",
+        "description": "Depth Anything V2 Small HF (Auto Depth & Live Depth · Relative)",
     },
     "depth-metric": {
-        "filename": "depth_anything_v2_metric_vkitti_vitl.pth",
-        "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Large/resolve/main/depth_anything_v2_metric_vkitti_vitl.pth",
-        "description": "Depth Anything V2 Metric VKITTI Large (Auto Depth · Metric)",
+        "hf_repo": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Large-hf",
+        "local_dir": "depth-anything-v2-metric-large-hf",
+        "description": "Depth Anything V2 Metric Outdoor Large HF (Auto Depth · Metric)",
     },
     "grounding-dino": {
         "hf_repo": "IDEA-Research/grounding-dino-tiny",
@@ -55,38 +55,48 @@ DEFAULT_MODELS = {
 }
 
 
-def _download_file(url: str, dest: Path) -> None:
+def _download_file(url: str, dest: Path) -> str:
     if dest.exists() and dest.stat().st_size > 0:
         print(f"[skip] {dest.name} already exists ({dest.stat().st_size / (1024 * 1024):.1f} MB)")
-        return
+        return "ready"
     print(f"[download] {url} -> {dest}")
     tmp = dest.with_name(f".{dest.name}.downloading")
     try:
         urllib.request.urlretrieve(url, tmp)
         tmp.replace(dest)
         print(f"[done] {dest.name} ({dest.stat().st_size / (1024 * 1024):.1f} MB)")
+        return "ready"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[error] Failed to download {dest.name}: {exc}")
+        return "failed"
     finally:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
 
 
-def _download_hf_snapshot(repo_id: str, dest_dir: Path, *, gated: bool = False) -> None:
-    if dest_dir.exists() and (any(dest_dir.glob("*.safetensors")) or any(dest_dir.glob("*.pt"))):
+def _download_hf_snapshot(repo_id: str, dest_dir: Path, *, gated: bool = False) -> str:
+    if dest_dir.exists() and (any(dest_dir.glob("*.safetensors")) or any(dest_dir.glob("*.bin")) or any(dest_dir.glob("*.pt"))):
         print(f"[skip] {dest_dir.name}/ already exists")
-        return
+        return "ready"
     token = os.environ.get("HF_TOKEN") or None
     if gated and not token:
         print(f"[skip] {repo_id} is gated on Hugging Face. Set HF_TOKEN (after accepting license) or upload weights via UI.")
-        return
+        return "skipped_gated"
     print(f"[download] Hugging Face snapshot {repo_id} -> {dest_dir}")
-    from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
+    try:
+        from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
+    except ImportError as exc:
+        print(f"[error] huggingface-hub is not installed: {exc}")
+        return "failed"
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
         snapshot_download(repo_id=repo_id, local_dir=str(dest_dir), token=token)
         print(f"[done] {dest_dir.name}/ ready")
+        return "ready"
     except Exception as exc:  # noqa: BLE001
-        print(f"[warn] Could not download {repo_id}: {exc}")
+        print(f"[error] Could not download {repo_id}: {exc}")
+        return "failed"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -111,16 +121,31 @@ def main(argv: list[str] | None = None) -> int:
     models_dir.mkdir(parents=True, exist_ok=True)
 
     targets = ["sam2", "sam3", "dinov3", "depth", "depth-metric", "grounding-dino", "rtdetr"] if args.only == "all" else [args.only]
+    ready: list[str] = []
+    skipped_gated: list[str] = []
+    failed: list[str] = []
+
     for key in targets:
         spec = DEFAULT_MODELS[key]
         print(f"\n==> {spec['description']}")
         if "url" in spec:
-            _download_file(spec["url"], models_dir / spec["filename"])
+            status = _download_file(spec["url"], models_dir / spec["filename"])
         else:
-            _download_hf_snapshot(spec["hf_repo"], models_dir / spec["local_dir"], gated=bool(spec.get("gated", False)))
+            status = _download_hf_snapshot(spec["hf_repo"], models_dir / spec["local_dir"], gated=bool(spec.get("gated", False)))
+        if status == "ready":
+            ready.append(key)
+        elif status == "skipped_gated":
+            skipped_gated.append(key)
+        else:
+            failed.append(key)
 
-    print(f"\nAll requested models are ready in {models_dir}")
-    return 0
+    print(
+        f"\nModel download summary ({models_dir}): "
+        f"{len(ready)} ready ({', '.join(ready) or 'none'}), "
+        f"{len(skipped_gated)} gated/skipped ({', '.join(skipped_gated) or 'none'}), "
+        f"{len(failed)} failed ({', '.join(failed) or 'none'})."
+    )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

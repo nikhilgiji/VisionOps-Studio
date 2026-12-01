@@ -415,7 +415,8 @@ export default function App() {
     setSamExtractingVideo(true);
     setError(null);
     try {
-      const outFolder = `${folderPrefix}_${Date.now().toString().slice(-4)}`;
+      const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const outFolder = `${folderPrefix}_${uniqueSuffix}`;
       const res = await api.submitJob({
         operation: 'video.extract',
         input_root_alias: 'input',
@@ -429,12 +430,27 @@ export default function App() {
         naming: { prefix: filePrefix, suffix: '', zero_pad: 5, start_index: 0, include_source_stem: true, image_format: 'jpg' },
       });
       const jobId = res.job.id;
-      for (let attempt = 0; attempt < 25; attempt++) {
+      for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise((r) => setTimeout(r, 600));
-        const art = await api.jobArtifacts(jobId);
-        if (art.images && art.images.length > 0) {
+        const jobsRes = await api.jobs();
+        const curJob = jobsRes.items.find((j) => j.id === jobId);
+        if (curJob && curJob.status === 'failed') {
+          setError(`Frame extraction failed: ${curJob.error_message || 'Unknown error'}`);
+          return;
+        }
+        if (curJob && curJob.status === 'cancelled') {
+          setError('Frame extraction was cancelled.');
+          return;
+        }
+        if (curJob && curJob.status === 'completed') {
+          const art = await api.jobArtifacts(jobId);
+          const finalImages = (art.images || []).filter((rel) => !rel.split('/').some((seg) => seg.startsWith('.')));
+          if (finalImages.length === 0) {
+            setError('Frame extraction completed, but 0 frames were produced. Try lowering "Sample Every Nth Frame".');
+            return;
+          }
           setImgRoot('output');
-          setSelectedImages(art.images.map((rel) => `${outFolder}/${rel}`));
+          setSelectedImages(finalImages.map((rel) => `${outFolder}/${rel}`));
           api.images('output').then((imgs) => setImageEntries(imgs.items)).catch(() => {});
           return;
         }
@@ -2166,6 +2182,7 @@ export default function App() {
                         setError(null);
                         try {
                           const res = await api.runSam2Predict({
+                            model_id: samModelChoice,
                             input_root_alias: imgRoot,
                             relative_paths: selectedImages.slice(0, 10),
                             output_relative_dir: samOutDir.trim() || 'sam2_polygons',
@@ -2334,11 +2351,21 @@ export default function App() {
                         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
                       >
                         <option value="builtin_telemetry_probe">builtin_telemetry_probe (Built-in Telemetry)</option>
-                        {infModels.map((m) => (
-                          <option key={m.name} value={m.name}>
-                            {m.name} ({m.size_mb} MB · {m.format})
-                          </option>
-                        ))}
+                        {infModels
+                          .filter((m) => {
+                            const n = m.name.toLowerCase();
+                            if (infModelTask === 'depth') return /depth|dpt|midas/.test(n);
+                            if (infModelTask === 'segmentation') return /seg|sam|mask/.test(n) && !/depth/.test(n);
+                            if (infModelTask === 'detection') return !/depth|dpt|midas|ocr|vlm|clip/.test(n) && !/-seg\./.test(n) && n !== 'model.safetensors';
+                            if (infModelTask === 'ocr') return /ocr|trocr|paddle|text|easyocr/.test(n);
+                            if (infModelTask === 'vlm') return /vlm|vl|qwen|llava|florence|gguf/.test(n);
+                            return !/depth|dpt|midas/.test(n);
+                          })
+                          .map((m) => (
+                            <option key={m.name} value={m.name}>
+                              {m.name} ({m.size_mb} MB · {m.format})
+                            </option>
+                          ))}
                       </select>
                     </div>
 

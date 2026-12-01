@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     input_root: Path = Path("./data/input")
     output_root: Path = Path("./data/output")
     state_dir: Path = Path("./var/state")
+    models_dir: Path = Path("./models")
     database_url: str | None = None
     worker_poll_seconds: float = 0.5
     lease_seconds: int = 30
@@ -68,3 +69,4 @@ class Settings(BaseSettings):
         self.state_dir.resolve().mkdir(parents=True, exist_ok=True)
         self.input_root.resolve().mkdir(parents=True, exist_ok=True)
         self.output_root.resolve().mkdir(parents=True, exist_ok=True)
+        self.models_dir.resolve().mkdir(parents=True, exist_ok=True)

@@ -30,7 +30,7 @@ from visionops.core.datasets.doctor import run_dataset_doctor
 from visionops.core.datasets.qc import run_dataset_qc
 from visionops.core.datasets.query import filter_records_by_query
 from visionops.core.datasets.search import IncrementalVisualIndex
-from visionops.core.depth.estimator import get_depth_model_registry
+from visionops.core.depth.estimator import DepthPredictor, get_depth_model_registry, save_depth_visuals
 from visionops.core.detection.detector import (
     export_boxes_coco,
     export_boxes_label_studio,
@@ -439,16 +439,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/depth/models")
     def list_depth_models() -> dict:
-        return {"models": get_depth_model_registry()}
+        return {"models": get_depth_model_registry(cfg.models_dir)}
 
     @app.post("/api/v1/depth/predict", status_code=201)
     def depth_predict(payload: dict) -> dict:
-        import cv2
-        import numpy as np
         from PIL import Image
 
         root_alias = str(payload.get("input_root_alias") or "output")
         rel_paths = payload.get("relative_paths") or []
+        model_choice = str(payload.get("model_id") or "depth-anything-v2-large").strip()
         out_rel = str(payload.get("output_relative_dir") or "depth_maps").strip() or "depth_maps"
         colormap_name = str(payload.get("colormap") or "inferno").lower()
         if not rel_paths:
@@ -458,15 +457,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved = [(roots.resolve(root_alias, p, require_writable=False), p) for p in rel_paths]
         except PathSafetyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        out_dir.mkdir(parents=True, exist_ok=True)
-        cmap_lookup = {
-            "inferno": cv2.COLORMAP_INFERNO,
-            "viridis": cv2.COLORMAP_VIRIDIS,
-            "plasma": cv2.COLORMAP_PLASMA,
-            "magma": cv2.COLORMAP_MAGMA,
-        }
-        cv_cmap = cmap_lookup.get(colormap_name)
 
         def _resolve_existing_det_image(alias: str, rel_p: str) -> Path | None:
             clean = str(rel_p).replace("\\", "/").lstrip("/")
@@ -493,38 +483,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 found = _resolve_existing_det_image(root_alias, rel)
                 if found is not None:
                     resolved_existing.append((found, rel))
-        if not resolved_existing and resolved:
+        if not resolved_existing:
             raise HTTPException(
                 status_code=404,
                 detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
             )
         resolved = resolved_existing
 
+        try:
+            predictor = DepthPredictor(model_choice, cfg.models_dir)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except MemoryError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="This device does not have enough memory (RAM) to load the selected depth model. Try fewer frames or a GPU-enabled machine.",
+            ) from exc
+
+        out_dir.mkdir(parents=True, exist_ok=True)
         preview_rel_paths: list[str] = []
         manifest_items: list[dict] = []
         for img_path, rel in resolved:
-            with Image.open(img_path) as im:
-                rgb = np.array(im.convert("RGB"))
-            gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-            blur = cv2.GaussianBlur(gray, (15, 15), 0)
-            d_min, d_max = float(blur.min()), float(blur.max())
-            norm = (blur - d_min) / (d_max - d_min + 1e-6)
-            depth_16 = np.clip(norm * 65535.0, 0, 65535).astype(np.uint16)
-            depth_8 = np.clip(norm * 255.0, 0, 255).astype(np.uint8)
+            try:
+                with Image.open(img_path) as im:
+                    pil_rgb = im.convert("RGB")
+                depth_f32 = predictor.predict(pil_rgb)
+                raw_16_path, color_path, d_min, d_max = save_depth_visuals(
+                    depth_f32, out_dir, img_path.stem, colormap_name=colormap_name
+                )
+            except MemoryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="This device ran out of memory while estimating depth. Try fewer frames or a GPU-enabled machine.",
+                ) from exc
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(status_code=500, detail=f"Depth estimation failed on {img_path.name}: {exc}") from exc
 
-            raw_16_path = out_dir / f"{img_path.stem}_depth_16bit.png"
-            cv2.imwrite(str(raw_16_path), depth_16)
-
-            color_name = f"{img_path.stem}_depth_color.jpg"
-            color_path = out_dir / color_name
-            colored = cv2.applyColorMap(depth_8, cv_cmap) if cv_cmap is not None else cv2.cvtColor(depth_8, cv2.COLOR_GRAY2BGR)
-            cv2.imwrite(str(color_path), colored)
-
+            color_name = color_path.name
             if not Path(out_rel).is_absolute():
                 preview_rel_paths.append(f"{out_rel.strip('/')}/{color_name}")
             manifest_items.append(
                 {
                     "source": rel,
+                    "model_id": model_choice,
+                    "backend": predictor.backend_name,
                     "depth_16bit_file": raw_16_path.name,
                     "depth_color_file": color_name,
                     "min_val": round(d_min, 3),
@@ -532,15 +534,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             )
 
-        if not manifest_items and resolved:
-            raise HTTPException(
-                status_code=404,
-                detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
-            )
-
         manifest_path = out_dir / "depth_manifest.json"
-        manifest_path.write_text(json.dumps({"colormap": colormap_name, "items": manifest_items}, indent=2), encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps({"model_id": model_choice, "backend": predictor.backend_name, "colormap": colormap_name, "items": manifest_items}, indent=2),
+            encoding="utf-8",
+        )
         return {
+            "model_id": model_choice,
+            "backend": predictor.backend_name,
             "images_processed": len(manifest_items),
             "output_dir": str(out_dir),
             "preview_relative_paths": preview_rel_paths,
@@ -549,15 +550,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/detection/models")
     def list_detection_models() -> dict:
-        return {"models": get_detection_model_registry()}
+        return {"models": get_detection_model_registry(cfg.models_dir)}
 
     @app.post("/api/v1/detection/predict", status_code=201)
     def detection_predict(payload: dict) -> dict:
-        import cv2
-        import numpy as np
-        import torch
-        from PIL import Image
-        from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+        try:
+            import cv2
+            import numpy as np
+            import torch
+            from PIL import Image
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Detection runtime dependency missing ({exc}). Install optional [ai] dependencies.",
+            ) from exc
 
         root_alias = str(payload.get("input_root_alias") or "output")
         rel_paths = payload.get("relative_paths") or []
@@ -581,9 +587,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         device = "cuda" if torch.cuda.is_available() else ("mps" if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available() else "cpu")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        overlays_dir = out_dir / "overlays"
-        overlays_dir.mkdir(parents=True, exist_ok=True)
+        models_dir = cfg.models_dir.resolve()
 
         def _resolve_existing_det_image(alias: str, rel_p: str) -> Path | None:
             clean = str(rel_p).replace("\\", "/").lstrip("/")
@@ -610,35 +614,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 found = _resolve_existing_det_image(root_alias, rel)
                 if found is not None:
                     resolved_existing.append((found, rel))
-        if not resolved_existing and resolved:
+        if not resolved_existing:
             raise HTTPException(
                 status_code=404,
                 detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
             )
         resolved = resolved_existing
 
+        out_dir.mkdir(parents=True, exist_ok=True)
+        overlays_dir = out_dir / "overlays"
+        overlays_dir.mkdir(parents=True, exist_ok=True)
         preview_rel_paths: list[str] = []
         all_detections: list[dict] = []
         total_boxes = 0
 
-        if model_choice == "rtdetr-l":
-            local_rtdetr = Path("./models/rtdetr-l.pt").resolve()
-            if not local_rtdetr.exists():
-                raise HTTPException(
-                    status_code=503,
-                    detail="RT-DETR-Large not found in ./models/rtdetr-l.pt. Run: python -m visionops.download_models --only rtdetr",
-                )
-            from ultralytics import RTDETR
+        # Route 1: RT-DETR-Large OR custom uploaded Ultralytics detection model (.pt / .onnx)
+        custom_weight = (models_dir / Path(model_choice).name).resolve() if model_choice not in {"grounding-dino-tiny", "rtdetr-l"} else None
+        if model_choice == "rtdetr-l" or (custom_weight is not None and custom_weight.is_file()):
+            if model_choice == "rtdetr-l":
+                weight_path = (models_dir / "rtdetr-l.pt").resolve()
+                if not weight_path.exists():
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"RT-DETR-Large not found in {weight_path}. Run: visionops-download-models --only rtdetr",
+                    )
+            else:
+                weight_path = custom_weight  # type: ignore[assignment]
+            try:
+                from ultralytics import RTDETR, YOLO  # type: ignore[import-not-found]
+            except ImportError as exc:
+                raise HTTPException(status_code=503, detail="Ultralytics is not installed (install optional [ai] extra).") from exc
 
-            rt_model = RTDETR(str(local_rtdetr))
+            det_model = RTDETR(str(weight_path)) if "rtdetr" in weight_path.name.lower() else YOLO(str(weight_path))
             for img_path, rel in resolved:
-                if not img_path.exists():
-                    continue
                 with Image.open(img_path) as im:
                     pil_rgb = im.convert("RGB")
                     w, h = pil_rgb.size
                     img_bgr = cv2.cvtColor(np.array(pil_rgb), cv2.COLOR_RGB2BGR)
-                r0 = rt_model.predict(source=img_bgr, conf=box_threshold, device=device, verbose=False)[0]
+                r0 = det_model.predict(source=img_bgr, conf=box_threshold, max_det=max_boxes, device=device, verbose=False)[0]
                 boxes_out: list[dict] = []
                 if r0.boxes is not None and len(r0.boxes) > 0:
                     names = r0.names or {}
@@ -655,9 +668,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 all_detections.append({"source": rel, "width": w, "height": h, "detections": boxes_out})
 
             out_json = out_dir / "rtdetr_detections.json"
-            out_json.write_text(json.dumps({"model": "rtdetr-l", "items": all_detections}, indent=2), encoding="utf-8")
+            out_json.write_text(json.dumps({"model": model_choice, "items": all_detections}, indent=2), encoding="utf-8")
             return {
-                "model_id": "rtdetr-l",
+                "model_id": model_choice,
                 "images_processed": len(all_detections),
                 "total_boxes": total_boxes,
                 "output_dir": str(out_dir),
@@ -665,11 +678,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "preview_relative_paths": preview_rel_paths,
             }
 
-        local_gdino = Path("./models/grounding-dino-tiny").resolve()
+        # Route 2: Grounding DINO Tiny (Zero-Shot Text-Prompted)
+        try:
+            from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise HTTPException(status_code=503, detail="transformers is not installed (install optional [ai] extra).") from exc
+
+        local_gdino = (models_dir / "grounding-dino-tiny").resolve()
         if not local_gdino.exists():
             raise HTTPException(
                 status_code=503,
-                detail="Grounding DINO model not found in ./models/grounding-dino-tiny. Run: python -m visionops.download_models --only grounding-dino",
+                detail=f"Grounding DINO model not found in {local_gdino}. Run: visionops-download-models --only grounding-dino",
             )
 
         processor = AutoProcessor.from_pretrained(str(local_gdino))
@@ -785,7 +804,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PathSafetyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        src_path = (Path("./models").resolve() / Path(model_name).name).resolve()
+        src_path = (cfg.models_dir.resolve() / Path(model_name).name).resolve()
         if not src_path.exists():
             raise HTTPException(status_code=404, detail=f"Model '{model_name}' not found in ./models/")
 
@@ -838,7 +857,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/inference/models")
     def list_inference_weights() -> dict:
-        models_dir = Path("./models").resolve()
+        models_dir = cfg.models_dir.resolve()
         return {
             "models": list_local_weight_files(models_dir),
             "configs": list_local_config_files(models_dir),
@@ -857,7 +876,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=400,
                 detail=f"Unsupported config extension '{ext}'. Allowed: {', '.join(sorted(SUPPORTED_CONFIG_EXTENSIONS))}",
             )
-        models_dir = Path("./models").resolve()
+        models_dir = cfg.models_dir.resolve()
         models_dir.mkdir(parents=True, exist_ok=True)
         dest = (models_dir / clean_name).resolve()
         if dest.parent != models_dir:
@@ -889,7 +908,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=400,
                 detail=f"Unsupported model extension '{ext}'. Allowed: {', '.join(sorted(SUPPORTED_MODEL_EXTENSIONS))}",
             )
-        models_dir = Path("./models").resolve()
+        models_dir = cfg.models_dir.resolve()
         models_dir.mkdir(parents=True, exist_ok=True)
         dest = (models_dir / clean_name).resolve()
         if dest.parent != models_dir:
@@ -975,7 +994,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     video_relative_path=v_rel,
                     work_dir=work_dir,
                     output_relative_dir=out_rel_dir,
-                    models_dir=Path("./models").resolve(),
+                    models_dir=cfg.models_dir.resolve(),
                     model_name=str(payload.get("model_name") or "builtin_telemetry_probe"),
                     config_name=str(payload.get("config_name") or "") or None,
                     run_name=str(payload.get("run_name") or ""),
@@ -1271,6 +1290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def segmentation_predict(payload: dict) -> dict:
         root_alias = str(payload.get("input_root_alias") or "output")
         rel_paths: list[str] = payload.get("relative_paths") or []
+        model_choice = str(payload.get("model_id") or "sam2").strip()
         out_rel = str(payload.get("output_relative_dir") or "sam2_predictions")
         label = str(payload.get("label") or "Object")
         max_polygons = max(1, min(200, int(payload.get("max_polygons", 20))))
@@ -1283,9 +1303,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PathSafetyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        # Validate input images exist BEFORE loading any heavy model
+        resolved_existing: list[tuple[Path, str]] = []
+        for img_path, rel in resolved:
+            if img_path.exists() and img_path.is_file():
+                resolved_existing.append((img_path, rel))
+            else:
+                alt = "input" if root_alias == "output" else "output"
+                try:
+                    cand = roots.resolve(alt, str(rel).replace("\\", "/").lstrip("/"), require_writable=False)
+                    if cand.exists() and cand.is_file():
+                        resolved_existing.append((cand, rel))
+                except PathSafetyError:
+                    pass
+        if not resolved_existing:
+            raise HTTPException(
+                status_code=404,
+                detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
+            )
+        resolved = resolved_existing
+
+        models_dir = cfg.models_dir.resolve()
+        if model_choice in {"sam3", "sam3-text"}:
+            sam3_dir = models_dir / "sam3"
+            if not (sam3_dir.is_dir() and (any(sam3_dir.glob("*.safetensors")) or any(sam3_dir.glob("*.pt")))):
+                raise HTTPException(
+                    status_code=503,
+                    detail="SAM 3 is a gated Hugging Face model and its weights are not installed in ./models/sam3/. Set HF_TOKEN (after accepting Meta's license) and run `visionops-download-models --only sam3`, or select SAM 2.",
+                )
+            raise HTTPException(
+                status_code=503,
+                detail="SAM 3 weights found, but automated SAM 3 text-prompted mask generation requires the optional Meta SAM 3 runtime. Select SAM 2 for open-source automatic segmentation.",
+            )
+        if model_choice in {"dinov3", "dinov3-sam2", "dinov2-sam2", "dinov2_sam2", "dinov3_sam2"}:
+            dino_dir = models_dir / "dinov3"
+            if not (dino_dir.is_dir() and (any(dino_dir.glob("*.safetensors")) or any(dino_dir.glob("*.bin")))):
+                raise HTTPException(
+                    status_code=503,
+                    detail="DINOv3 + SAM 2 requires gated Hugging Face DINOv3 weights in ./models/dinov3/. Set HF_TOKEN and run `visionops-download-models --only dinov3`, or select SAM 2.",
+                )
+            raise HTTPException(
+                status_code=503,
+                detail="DINOv3 few-shot exemplar matching requires labeled exemplar prompts. Select SAM 2 for automatic zero-prompt segmentation.",
+            )
+
         ckpt = cfg.sam2_checkpoint.resolve()
         if not ckpt.exists():
-            models_dir = Path("./models").resolve()
             for candidate in (
                 models_dir / "sam2.1_hiera_large.pt",
                 models_dir / "model.safetensors",
