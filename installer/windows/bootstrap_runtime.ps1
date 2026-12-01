@@ -46,7 +46,7 @@ if ($hasNvidia) {
     & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
         --index-url https://download.pytorch.org/whl/cu124 `
         torch torchvision
-    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" --reinstall-package visionops-studio `
         "$InstallDir" `
         ultralytics `
         transformers `
@@ -56,7 +56,7 @@ if ($hasNvidia) {
         opencv-python-headless
 } else {
     Write-Host "[3/5] Installing PyTorch (CPU), Ultralytics, Transformers, ONNX Runtime, OpenCV, Safetensors..." -ForegroundColor Yellow
-    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" --reinstall-package visionops-studio `
         "$InstallDir" `
         torch torchvision `
         ultralytics `

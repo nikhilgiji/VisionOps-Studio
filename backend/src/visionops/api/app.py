@@ -325,24 +325,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if res.returncode == 0:
                     selected = res.stdout.strip().rstrip("/")
             elif os.name == "nt":
-                ps_script = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; "
-                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                    f'$dlg.Description = "{title}"; '
-                    "$dlg.UseDescriptionForTitle = $true; "
-                    "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+                tk_code = (
+                    "import tkinter as tk; from tkinter import filedialog; "
+                    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+                    f'p = filedialog.askdirectory(title="{title}"); '
+                    "print(p or ''); r.destroy()"
                 )
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 res = subprocess.run(
-                    ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                    [sys.executable, "-c", tk_code],
                     capture_output=True,
                     text=True,
                     timeout=120,
                     creationflags=creationflags,
                 )
-                if res.returncode == 0:
+                if res.returncode == 0 and res.stdout.strip():
                     selected = res.stdout.strip()
+                else:
+                    ps_script = (
+                        "Add-Type -AssemblyName System.Windows.Forms; "
+                        "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'; "
+                        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                        f'$dlg.Description = "{title}"; '
+                        "$dlg.UseDescriptionForTitle = $true; "
+                        "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+                    )
+                    res2 = subprocess.run(
+                        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-Command", ps_script],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if res2.returncode == 0:
+                        selected = res2.stdout.strip()
             else:
                 if shutil.which("zenity"):
                     res = subprocess.run(
@@ -1290,12 +1305,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         tasks = []
         for img_path, rel in resolved:
-            preds = adapter.predict_automatic(
-                img_path,
-                label=label,
-                max_polygons=max_polygons,
-                max_points_per_polygon=max_points,
-            )
+            if not img_path.exists():
+                continue
+            try:
+                preds = adapter.predict_automatic(
+                    img_path,
+                    label=label,
+                    max_polygons=max_polygons,
+                    max_points_per_polygon=max_points,
+                )
+            except MemoryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="This device does not have enough memory (RAM) to run SAM 2 on these frames. Try fewer frames or a GPU-enabled machine.",
+                ) from exc
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc).lower()
+                if any(k in msg for k in ("out of memory", "not enough memory", "cuda", "alloc", "mps")):
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"This device does not have enough memory or compute capability to run SAM 2 ({exc}). Try fewer frames or a GPU-enabled machine.",
+                    ) from exc
+                raise HTTPException(status_code=500, detail=f"SAM 2 segmentation could not complete: {exc}") from exc
             with Image.open(img_path) as im:
                 w, h = im.size
                 base = im.convert("RGBA")

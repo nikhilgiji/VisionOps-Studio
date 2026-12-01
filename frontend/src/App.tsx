@@ -1592,95 +1592,6 @@ export default function App() {
                     </div>
                   </section>
                 </div>
-
-                {/* V2 Dataset Doctor, Visual Similarity Search & SQL Metadata Sink */}
-                <div className="grid gap-6 sm:grid-cols-3">
-                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-                    <h2 className="text-sm font-semibold text-slate-900">3. Dataset Doctor</h2>
-                    <p className="mt-1 mb-3 text-xs text-slate-500">Diagnose duplicates, blur, corrupt files, and resolution stats.</p>
-                    <button
-                      disabled={selectedImages.length === 0}
-                      onClick={async () => {
-                        setError(null);
-                        try {
-                          setDoctorResult(await api.datasetDoctor({ input_root_alias: imgRoot, relative_paths: selectedImages, blur_threshold: qcBlurThreshold }));
-                        } catch (e) { setError(e instanceof Error ? e.message : 'Doctor failed'); }
-                      }}
-                      className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                    >
-                      Run Dataset Doctor
-                    </button>
-                    {doctorResult && (
-                      <div className="mt-3 space-y-1.5 text-xs">
-                        <div className="font-semibold text-slate-800">Findings: {doctorResult.diagnostics_count}</div>
-                        {doctorResult.diagnostics.map((d) => (
-                          <div key={d.code} className="rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900">
-                            <strong>{d.code}</strong> ({d.count}): {d.remediation}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-                    <h2 className="text-sm font-semibold text-slate-900">4. Visual Similarity Search</h2>
-                    <p className="mt-1 mb-3 text-xs text-slate-500">Find top-5 images visually similar to the first image in the loaded folder.</p>
-                    <button
-                      disabled={selectedImages.length === 0}
-                      onClick={async () => {
-                        setError(null);
-                        try {
-                          const r = await api.searchSimilar({ input_root_alias: imgRoot, index_paths: selectedImages, query_relative_path: selectedImages[0], top_k: 5 });
-                          setSearchMatches(r.matches);
-                        } catch (e) { setError(e instanceof Error ? e.message : 'Search failed'); }
-                      }}
-                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      Find Similar Images
-                    </button>
-                    {searchMatches.length > 0 && (
-                      <div className="mt-3 space-y-1 font-mono text-[11px] text-slate-700">
-                        {searchMatches.map((m) => (
-                          <div key={m.relative_path} className="flex justify-between">
-                            <span className="truncate">{m.relative_path.split('/').pop()}</span>
-                            <span className="font-bold text-indigo-700">{m.score}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-                    <h2 className="text-sm font-semibold text-slate-900">5. SQL Metadata Export</h2>
-                    <p className="mt-1 mb-3 text-xs text-slate-500">Export frame records to portable <code className="font-mono">metadata.sqlite</code> or external SQL URL.</p>
-                    <input
-                      type="text"
-                      value={sqlConnUrl}
-                      onChange={(e) => setSqlConnUrl(e.target.value)}
-                      placeholder="Optional SQL URL (blank = local .sqlite)"
-                      className="mb-2 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-[11px]"
-                    />
-                    <button
-                      disabled={selectedImages.length === 0}
-                      onClick={async () => {
-                        setError(null);
-                        try {
-                          const r = await api.sqlExport({
-                            run_name: dsSubdir || 'dataset_export',
-                            output_relative_dir: 'sql_exports',
-                            connection_url: sqlConnUrl.trim() || null,
-                            frame_records: selectedImages.map((p, idx) => ({ source_relative_path: p, output_filename: p.split('/').pop(), sequence_index: idx })),
-                          });
-                          setSqlExportMsg(`Exported ${r.written.frame_records} rows to ${r.target}`);
-                        } catch (e) { setError(e instanceof Error ? e.message : 'SQL export failed'); }
-                      }}
-                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      Export to SQL
-                    </button>
-                    {sqlExportMsg && <div className="mt-2 break-all text-[11px] font-medium text-emerald-800">{sqlExportMsg}</div>}
-                  </section>
-                </div>
               </div>
             )}
 
@@ -2949,9 +2860,11 @@ export default function App() {
                       <select value={depthModelChoice} onChange={(e) => setDepthModelChoice(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                         <option value="depth-anything-v2-large">Depth Anything V2 (Default)</option>
                         <option value="depth-anything-v2-metric">Depth Anything V2 (Metric)</option>
-                        {infModels.map((m) => (
-                          <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
-                        ))}
+                        {infModels
+                          .filter((m) => /depth|dpt|midas/i.test(m.name))
+                          .map((m) => (
+                            <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
+                          ))}
                       </select>
                     </div>
                     <div>
@@ -3133,9 +3046,11 @@ export default function App() {
                       <select value={detModelChoice} onChange={(e) => setDetModelChoice(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                         <option value="grounding-dino-tiny">Grounding DINO Tiny (Default)</option>
                         <option value="rtdetr-l">RT-DETR-Large (Default)</option>
-                        {infModels.map((m) => (
-                          <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
-                        ))}
+                        {infModels
+                          .filter((m) => /yolo|rtdetr|detr|dino|detect|ssd|rcnn|fcos/i.test(m.name) && !/depth|sam|seg/i.test(m.name))
+                          .map((m) => (
+                            <option key={m.name} value={m.name}>{m.name} (Uploaded · {m.format})</option>
+                          ))}
                       </select>
                     </div>
                     <div className="sm:col-span-2">
