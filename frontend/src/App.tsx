@@ -806,13 +806,30 @@ export default function App() {
             <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Root-Scoped Safe I/O
             </span>
-            <a
-              href="/api/v1/diagnostics/logs/export"
-              download="visionops_diagnostics.log"
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch('/api/v1/diagnostics/logs/export');
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const text = await res.text();
+                  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'visionops_diagnostics.log';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                } catch (err) {
+                  setError(`Export logs failed: ${String(err)}`);
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5 text-emerald-600" /> Export Logs
-            </a>
+            </button>
             <a
               href="https://visionops-studio.readthedocs.io/en/latest/?badge=latest"
               target="_blank"

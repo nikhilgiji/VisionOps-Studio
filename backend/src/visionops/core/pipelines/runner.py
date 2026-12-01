@@ -57,7 +57,7 @@ def run_sequential_pipeline(
             )
             res = extract_frames(src, source_video_path, stage_dir, cfg)
             current_image_paths = [
-                (p, p.relative_to(out_root_path).as_posix())
+                (p, p.relative_to(out_root_path).as_posix() if p.is_relative_to(out_root_path) else str(p))
                 for p in sorted(stage_dir.glob(f"*.{cfg.naming.image_format}"))
             ]
             stage_results.append(
@@ -84,7 +84,7 @@ def run_sequential_pipeline(
             )
             res = transform_image_batch(current_image_paths, stage_dir, t_cfg)
             current_image_paths = [
-                (p, p.relative_to(out_root_path).as_posix())
+                (p, p.relative_to(out_root_path).as_posix() if p.is_relative_to(out_root_path) else str(p))
                 for p in sorted(stage_dir.glob(f"*.{t_cfg.output_format}"))
             ]
             stage_results.append(

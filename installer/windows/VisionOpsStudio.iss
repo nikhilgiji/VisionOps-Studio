@@ -47,8 +47,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath('{app}')
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"" -EnableGpu"; StatusMsg: "Installing AI runtime (GPU if available), FFmpeg, and default open-source models (please wait)..."; Tasks: enablegpu; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"""; StatusMsg: "Installing AI runtime (CPU), FFmpeg, and default open-source models (please wait)..."; Tasks: not enablegpu; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"""; StatusMsg: "Installing AI runtime (PyTorch, ONNX, Ultralytics, Transformers), FFmpeg, and default models (please wait)..."; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
