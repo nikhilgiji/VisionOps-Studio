@@ -1,7 +1,8 @@
 # VisionOps Studio - Windows Post-Install Bootstrap Script (Pure ASCII for PowerShell 5.1)
 # Installs isolated Python 3.12 + PyTorch + Ultralytics + Transformers + ONNX + OpenCV + Default Models
 param(
-    [string]$InstallDir = "$PSScriptRoot"
+    [string]$InstallDir = "$PSScriptRoot",
+    [switch]$EnableGpu
 )
 
 $ErrorActionPreference = "Continue"
@@ -33,17 +34,38 @@ if (-not (Test-Path "$InstallDir\.venv\Scripts\python.exe")) {
     & $uvExe venv --python 3.12 "$InstallDir\.venv"
 }
 
-# 3. Install VisionOps Studio + full AI stack (pure wheels - no git or C++ compiler needed)
-Write-Host "[3/4] Installing PyTorch, Ultralytics, Transformers, ONNX Runtime, OpenCV, Safetensors..." -ForegroundColor Yellow
-& $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
-    "$InstallDir" `
-    torch torchvision `
-    ultralytics `
-    transformers `
-    safetensors `
-    huggingface-hub `
-    onnx onnxruntime `
-    opencv-python-headless
+# 3. Install VisionOps Studio + full AI stack (CUDA 12.4 GPU if enabled & NVIDIA GPU detected, else CPU)
+$hasNvidia = $false
+if ($EnableGpu) {
+    $nv = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($nv) { $hasNvidia = $true }
+}
+
+if ($hasNvidia) {
+    Write-Host "[3/5] NVIDIA GPU detected - installing CUDA 12.4 PyTorch and GPU AI stack..." -ForegroundColor Yellow
+    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+        --index-url https://download.pytorch.org/whl/cu124 `
+        torch torchvision
+    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+        "$InstallDir" `
+        ultralytics `
+        transformers `
+        safetensors `
+        huggingface-hub `
+        onnx onnxruntime-gpu `
+        opencv-python-headless
+} else {
+    Write-Host "[3/5] Installing PyTorch (CPU), Ultralytics, Transformers, ONNX Runtime, OpenCV, Safetensors..." -ForegroundColor Yellow
+    & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+        "$InstallDir" `
+        torch torchvision `
+        ultralytics `
+        transformers `
+        safetensors `
+        huggingface-hub `
+        onnx onnxruntime `
+        opencv-python-headless
+}
 
 # 4. Pre-download FFmpeg and ffprobe permanently into .venv
 Write-Host "[4/5] Installing FFmpeg and ffprobe..." -ForegroundColor Yellow

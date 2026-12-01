@@ -271,6 +271,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  autoOptimizeTide: (payload: Record<string, unknown>) =>
+    req<{
+      baseline_metrics: { precision: number; recall: number; f1: number; counts: Record<string, number> };
+      best_metrics: { precision: number; recall: number; f1: number; counts: Record<string, number> };
+      f1_gain: number;
+      best_config: { box_threshold: number; max_boxes: number; text_prompt: string; prompt_suggestions: string[] };
+      iterations_run: number;
+      history: {
+        iteration: number;
+        box_threshold: number;
+        max_boxes: number;
+        precision: number;
+        recall: number;
+        f1: number;
+        dominant_error: string;
+        action: string;
+        kept: boolean;
+      }[];
+      saved_preset: { id: string; name: string } | null;
+    }>('/api/v1/evaluation/auto-optimize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   mcpManifest: () =>
     req<{
       protocol: string;

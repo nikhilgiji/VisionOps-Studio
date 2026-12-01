@@ -1,0 +1,35 @@
+# GPU Override for VisionOps Studio (NVIDIA Container Toolkit required)
+# Usage:
+#   docker compose -f compose.yaml -f compose.gpu.yaml up --build
+#
+# Optional: pre-download default models into ./models/ on host or inside container:
+#   docker compose -f compose.yaml -f compose.gpu.yaml run --rm api visionops-download-models --models-dir /app/models --only all
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gpu
+    volumes:
+      - ${VISIONOPS_MODELS_HOST:-./models}:/app/models:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gpu
+    volumes:
+      - ${VISIONOPS_MODELS_HOST:-./models}:/app/models:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

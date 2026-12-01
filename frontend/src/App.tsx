@@ -328,6 +328,18 @@ export default function App() {
   const [boxExportFmt, setBoxExportFmt] = useState<'coco' | 'yolo' | 'label_studio'>('coco');
   const [boxExportOut, setBoxExportOut] = useState<string | null>(null);
   const [tideOut, setTideOut] = useState<{ precision: number; recall: number; counts: Record<string, number> } | null>(null);
+  const [optIterations, setOptIterations] = useState<number>(6);
+  const [optPresetName, setOptPresetName] = useState<string>('');
+  const [optRunning, setOptRunning] = useState<boolean>(false);
+  const [optResult, setOptResult] = useState<{
+    baseline_metrics: { precision: number; recall: number; f1: number };
+    best_metrics: { precision: number; recall: number; f1: number };
+    f1_gain: number;
+    best_config: { box_threshold: number; max_boxes: number; text_prompt: string; prompt_suggestions: string[] };
+    iterations_run: number;
+    history: { iteration: number; box_threshold: number; max_boxes: number; precision: number; recall: number; f1: number; dominant_error: string; action: string; kept: boolean }[];
+    saved_preset: { id: string; name: string } | null;
+  } | null>(null);
   const [tideGtJson, setTideGtJson] = useState<string>(
     JSON.stringify(
       [
@@ -3407,6 +3419,141 @@ export default function App() {
                     </div>
                   </section>
                 )}
+
+                <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Self-Optimizing Auto-Labeling Loop (TIDE)</h2>
+                      <p className="text-xs text-slate-500">
+                        Deterministic closed-loop optimizer that tunes confidence threshold, max boxes, and prompt guidance using TIDE error counts. Only keeps changes that improve F1. Never modifies code or weights.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Max Iterations (1–15)</label>
+                      <input type="number" min={1} max={15} value={optIterations} onChange={(e) => setOptIterations(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs tabular-nums" />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Optional: Save Winning Config as Preset</label>
+                      <input type="text" value={optPresetName} onChange={(e) => setOptPresetName(e.target.value)} placeholder="e.g. auto_detect_tuned_v1 (leave blank to skip)" className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      disabled={optRunning}
+                      onClick={async () => {
+                        setOptRunning(true);
+                        setError(null);
+                        try {
+                          const gt = JSON.parse(tideGtJson);
+                          const pred = JSON.parse(tidePredJson);
+                          const res = await api.autoOptimizeTide({
+                            ground_truth: gt,
+                            predictions: pred,
+                            initial_box_threshold: detThreshold,
+                            initial_max_boxes: detMaxBoxes,
+                            initial_text_prompt: detPrompt,
+                            iou_pos: tideIou,
+                            max_iterations: optIterations,
+                            save_preset_name: optPresetName.trim() || undefined,
+                          });
+                          setOptResult(res);
+                        } catch (err) {
+                          setError(String(err));
+                        } finally {
+                          setOptRunning(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {optRunning ? 'Optimizing...' : 'Run Self-Optimization Loop'}
+                    </button>
+                    {optResult && (
+                      <button
+                        onClick={() => {
+                          setDetThreshold(optResult.best_config.box_threshold);
+                          setDetMaxBoxes(optResult.best_config.max_boxes);
+                          setTab('auto_detect');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Apply Winning Config to Auto Detect
+                      </button>
+                    )}
+                  </div>
+
+                  {optResult && (
+                    <div className="space-y-4 pt-2">
+                      <div className="grid gap-3 sm:grid-cols-4">
+                        <div className="rounded-xl bg-slate-50 p-3">
+                          <div className="text-[11px] font-semibold text-slate-500 uppercase">Baseline F1</div>
+                          <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{(optResult.baseline_metrics.f1 * 100).toFixed(1)}%</div>
+                        </div>
+                        <div className="rounded-xl bg-emerald-50 p-3">
+                          <div className="text-[11px] font-semibold text-emerald-700 uppercase">Optimized F1</div>
+                          <div className="mt-1 text-xl font-bold text-emerald-900 tabular-nums">
+                            {(optResult.best_metrics.f1 * 100).toFixed(1)}% ({optResult.f1_gain >= 0 ? '+' : ''}{(optResult.f1_gain * 100).toFixed(1)}%)
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-indigo-50 p-3">
+                          <div className="text-[11px] font-semibold text-indigo-700 uppercase">Best Threshold</div>
+                          <div className="mt-1 text-xl font-bold text-indigo-900 tabular-nums">{optResult.best_config.box_threshold}</div>
+                        </div>
+                        <div className="rounded-xl bg-indigo-50 p-3">
+                          <div className="text-[11px] font-semibold text-indigo-700 uppercase">Best Max Boxes</div>
+                          <div className="mt-1 text-xl font-bold text-indigo-900 tabular-nums">{optResult.best_config.max_boxes}</div>
+                        </div>
+                      </div>
+
+                      {optResult.best_config.prompt_suggestions.length > 0 && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                          <div className="font-semibold">Prompt &amp; Curation Guidance:</div>
+                          <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                            {optResult.best_config.prompt_suggestions.map((s, idx) => (
+                              <li key={idx}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600 uppercase">
+                            <tr>
+                              <th className="px-3 py-2">Iter</th>
+                              <th className="px-3 py-2">Threshold</th>
+                              <th className="px-3 py-2">Max Boxes</th>
+                              <th className="px-3 py-2">Dominant Error</th>
+                              <th className="px-3 py-2">F1</th>
+                              <th className="px-3 py-2">Status</th>
+                              <th className="px-3 py-2">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {optResult.history.map((h) => (
+                              <tr key={h.iteration} className="bg-white">
+                                <td className="px-3 py-2 font-mono">{h.iteration}</td>
+                                <td className="px-3 py-2 font-mono">{h.box_threshold}</td>
+                                <td className="px-3 py-2 font-mono">{h.max_boxes}</td>
+                                <td className="px-3 py-2">{h.dominant_error}</td>
+                                <td className="px-3 py-2 font-semibold tabular-nums">{(h.f1 * 100).toFixed(1)}%</td>
+                                <td className="px-3 py-2">
+                                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${h.kept ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                                    {h.kept ? 'Kept' : 'Rejected'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2 text-slate-600">{h.action}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </section>
               </div>
             )}
 

@@ -29,6 +29,7 @@ ChangesEnvironment=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 Name: "addtopath"; Description: "Add VisionOps Studio to user PATH"; GroupDescription: "System Integration:"; Flags: checkedonce
 Name: "installai"; Description: "Download & install AI runtime (PyTorch, SAM 2, Depth Anything V2, Grounding DINO, RT-DETR, ONNX)"; GroupDescription: "AI Runtime & Default Models:"; Flags: checkedonce
+Name: "enablegpu"; Description: "Enable NVIDIA CUDA GPU acceleration (auto-detects NVIDIA GPU during setup)"; GroupDescription: "AI Runtime & Default Models:"; Flags: checkedonce
 
 [Files]
 Source: "..\..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -46,7 +47,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath('{app}')
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"""; StatusMsg: "Installing AI runtime, FFmpeg, and default open-source models (please wait)..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"" -EnableGpu"; StatusMsg: "Installing AI runtime (GPU if available), FFmpeg, and default open-source models (please wait)..."; Tasks: enablegpu; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\bootstrap_runtime.ps1"" -InstallDir ""{app}"""; StatusMsg: "Installing AI runtime (CPU), FFmpeg, and default open-source models (please wait)..."; Tasks: not enablegpu; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]

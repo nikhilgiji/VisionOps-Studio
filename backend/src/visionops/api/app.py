@@ -37,6 +37,7 @@ from visionops.core.detection.detector import (
     export_boxes_yolo,
     get_detection_model_registry,
 )
+from visionops.core.evaluation.auto_optimizer import optimize_autolabel_with_tide
 from visionops.core.evaluation.tide import compute_tide_diagnostics
 from visionops.core.files.manager import build_rename_plan, execute_rename_plan
 from visionops.core.image.tiling_augment import augment_image_deterministic, tile_image_to_dir
@@ -208,6 +209,18 @@ class TideEvalRequest(BaseModel):
     predictions: list[dict]
     iou_pos: float = Field(default=0.5, gt=0.0, le=1.0)
     iou_bg: float = Field(default=0.1, ge=0.0, lt=1.0)
+
+
+class AutoOptimizeRequest(BaseModel):
+    ground_truth: list[dict]
+    predictions: list[dict]
+    initial_box_threshold: float = Field(default=0.30, ge=0.05, le=0.95)
+    initial_max_boxes: int = Field(default=50, ge=1, le=500)
+    initial_text_prompt: str = ""
+    iou_pos: float = Field(default=0.50, gt=0.0, le=1.0)
+    iou_bg: float = Field(default=0.10, ge=0.0, lt=1.0)
+    max_iterations: int = Field(default=6, ge=1, le=15)
+    save_preset_name: str | None = None
 
 
 class JobCreateRequest(BaseModel):
@@ -1498,6 +1511,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             iou_bg=req.iou_bg,
         )
 
+    @app.post("/api/v1/evaluation/auto-optimize")
+    def auto_optimize_autolabel(req: AutoOptimizeRequest) -> dict:
+        result = optimize_autolabel_with_tide(
+            req.ground_truth,
+            req.predictions,
+            initial_box_threshold=req.initial_box_threshold,
+            initial_max_boxes=req.initial_max_boxes,
+            initial_text_prompt=req.initial_text_prompt,
+            iou_pos=req.iou_pos,
+            iou_bg=req.iou_bg,
+            max_iterations=req.max_iterations,
+        )
+        saved_preset = None
+        if req.save_preset_name and req.save_preset_name.strip():
+            saved_preset = store.create_preset(
+                req.save_preset_name.strip(),
+                "auto_detect.optimize",
+                {
+                    "box_threshold": result["best_config"]["box_threshold"],
+                    "max_boxes": result["best_config"]["max_boxes"],
+                    "text_prompt": result["best_config"]["text_prompt"],
+                    "f1": result["best_metrics"]["f1"],
+                    "f1_gain": result["f1_gain"],
+                },
+            )
+        result["saved_preset"] = saved_preset
+        return result
+
     @app.get("/api/v1/mcp/manifest")
     def mcp_manifest() -> dict:
         return get_mcp_server_manifest()
@@ -1883,6 +1924,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             iou_pos=req.iou_pos,
             iou_bg=req.iou_bg,
         )
+
+    @app.post("/api/v1/evaluation/auto-optimize")
+    def auto_optimize_autolabel(req: AutoOptimizeRequest) -> dict:
+        result = optimize_autolabel_with_tide(
+            req.ground_truth,
+            req.predictions,
+            initial_box_threshold=req.initial_box_threshold,
+            initial_max_boxes=req.initial_max_boxes,
+            initial_text_prompt=req.initial_text_prompt,
+            iou_pos=req.iou_pos,
+            iou_bg=req.iou_bg,
+            max_iterations=req.max_iterations,
+        )
+        saved_preset = None
+        if req.save_preset_name and req.save_preset_name.strip():
+            saved_preset = store.create_preset(
+                req.save_preset_name.strip(),
+                "auto_detect.optimize",
+                {
+                    "box_threshold": result["best_config"]["box_threshold"],
+                    "max_boxes": result["best_config"]["max_boxes"],
+                    "text_prompt": result["best_config"]["text_prompt"],
+                    "f1": result["best_metrics"]["f1"],
+                    "f1_gain": result["f1_gain"],
+                },
+            )
+        result["saved_preset"] = saved_preset
+        return result
 
     @app.get("/api/v1/mcp/manifest")
     def mcp_manifest() -> dict:
