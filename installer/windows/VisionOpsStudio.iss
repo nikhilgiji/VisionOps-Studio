@@ -26,9 +26,9 @@ PrivilegesRequired=lowest
 ChangesEnvironment=yes
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "addtopath"; Description: "Add VisionOps Studio to user PATH"; GroupDescription: "System Integration:"
-Name: "installai"; Description: "Download & install AI runtime (PyTorch, SAM 2, Depth Anything V2, Grounding DINO, RT-DETR, ONNX)"; GroupDescription: "AI Runtime & Default Models:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "addtopath"; Description: "Add VisionOps Studio to user PATH"; GroupDescription: "System Integration:"; Flags: checkedonce
+Name: "installai"; Description: "Download & install AI runtime (PyTorch, SAM 2, Depth Anything V2, Grounding DINO, RT-DETR, ONNX)"; GroupDescription: "AI Runtime & Default Models:"; Flags: checkedonce
 
 [Files]
 Source: "..\..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion

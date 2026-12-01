@@ -16,21 +16,27 @@ Write-Host "============================================================" -Foreg
 Set-Location $InstallDir
 
 # 1. Ensure uv (fast Python & package manager) is available
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+$uvCmd = Get-Command uv -ErrorAction SilentlyContinue
+if ($uvCmd) {
+    $uvExe = $uvCmd.Source
+} elseif (Test-Path "$env:USERPROFILE\.local\bin\uv.exe") {
+    $uvExe = "$env:USERPROFILE\.local\bin\uv.exe"
+} else {
     Write-Host "[1/4] Installing uv package manager..." -ForegroundColor Yellow
     irm https://astral.sh/uv/install.ps1 | iex
-    $env:Path = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:Path"
+    $uvExe = "$env:USERPROFILE\.local\bin\uv.exe"
+    if (-not (Test-Path $uvExe)) { $uvExe = "$env:USERPROFILE\.cargo\bin\uv.exe" }
 }
 
 # 2. Create isolated Python 3.12 virtual environment
 if (-not (Test-Path "$InstallDir\.venv\Scripts\python.exe")) {
     Write-Host "[2/4] Creating isolated Python 3.12 environment..." -ForegroundColor Yellow
-    uv venv --python 3.12 "$InstallDir\.venv"
+    & $uvExe venv --python 3.12 "$InstallDir\.venv"
 }
 
 # 3. Install VisionOps Studio + full AI stack (pure wheels — no git or C++ compiler needed)
 Write-Host "[3/4] Installing PyTorch, Ultralytics, Transformers, ONNX Runtime, OpenCV, Safetensors..." -ForegroundColor Yellow
-uv pip install --python "$InstallDir\.venv\Scripts\python.exe" `
+& $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
     "$InstallDir" `
     torch torchvision `
     ultralytics `
