@@ -45,6 +45,11 @@ def main() -> None:
     if getattr(sys, "frozen", False) and os.environ.get("VISIONOPS_DELEGATED_VENV") != "1":
         exe_dir = Path(sys.executable).resolve().parent
         venv_py = exe_dir / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+        bootstrap_ps1 = exe_dir / "bootstrap_runtime.ps1"
+        if not venv_py.exists() and os.name == "nt" and bootstrap_ps1.exists():
+            import subprocess
+
+            subprocess.call(["powershell.exe", "-ExecutionPolicy", "Bypass", "-File", str(bootstrap_ps1), "-InstallDir", str(exe_dir)], cwd=str(exe_dir))
         if venv_py.exists():
             import subprocess
 
