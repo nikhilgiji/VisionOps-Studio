@@ -2149,14 +2149,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Artifact file not found")
         return FileResponse(target)
 
-    # Serve built React frontend if present (supports both source checkout and PyInstaller bundle)
+    # Serve built React frontend if present (supports PyInstaller bundle, installed .venv cwd, and source checkout)
     meipass = getattr(sys, "_MEIPASS", None)
-    frontend_dist = (
-        Path(meipass) / "frontend" / "dist"
-        if meipass
-        else Path(__file__).resolve().parents[4] / "frontend" / "dist"
+    frontend_dist = next(
+        (
+            p
+            for p in (
+                (Path(meipass) / "frontend" / "dist" if meipass else None),
+                Path.cwd() / "frontend" / "dist",
+                Path(__file__).resolve().parents[4] / "frontend" / "dist",
+            )
+            if p is not None and p.exists()
+        ),
+        None,
     )
-    if frontend_dist.exists():
+    if frontend_dist is not None:
         app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="ui")
 
     return app
