@@ -1,9 +1,11 @@
 name: Build & Publish Multi-OS Executables
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "development"
+      - "experiment"
     tags:
       - "v*"
 
