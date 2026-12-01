@@ -73,9 +73,6 @@ class SAM2Adapter:
         if not cap.available:
             raise RuntimeError(cap.unavailable_reason or "SAM 2 adapter is not available")
         import torch  # type: ignore[import-not-found]
-        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator  # type: ignore[import-not-found]
-        from sam2.build_sam import build_sam2  # type: ignore[import-not-found]
-        from sam2.sam2_image_predictor import SAM2ImagePredictor  # type: ignore[import-not-found]
 
         device = "cuda" if torch.cuda.is_available() else ("mps" if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available() else "cpu")
         if self.checkpoint_path is not None and self.checkpoint_path.suffix.lower() == ".safetensors":
@@ -108,6 +105,10 @@ class SAM2Adapter:
             self._hf_model = hf_model
             self._hf_device = device
             return
+
+        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator  # type: ignore[import-not-found]
+        from sam2.build_sam import build_sam2  # type: ignore[import-not-found]
+        from sam2.sam2_image_predictor import SAM2ImagePredictor  # type: ignore[import-not-found]
 
         cfg_name = self.model_cfg
         if self.checkpoint_path is not None and "sam2.1" in self.checkpoint_path.name.lower() and "sam2.1" not in cfg_name:

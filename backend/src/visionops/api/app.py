@@ -364,11 +364,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         cv_cmap = cmap_lookup.get(colormap_name)
 
+        def _resolve_existing_det_image(alias: str, rel_p: str) -> Path | None:
+            clean = str(rel_p).replace("\\", "/").lstrip("/")
+            candidates = [(alias, clean)]
+            for pref in ("output/", "input/"):
+                if clean.startswith(pref):
+                    candidates.append((pref.rstrip("/"), clean[len(pref):]))
+            alt_alias = "input" if alias == "output" else "output"
+            candidates.append((alt_alias, clean))
+            for a, c in candidates:
+                try:
+                    cand = roots.resolve(a, c, require_writable=False)
+                    if cand.exists() and cand.is_file():
+                        return cand
+                except PathSafetyError:
+                    continue
+            return None
+
+        resolved_existing: list[tuple[Path, str]] = []
+        for img_path, rel in resolved:
+            if img_path.exists() and img_path.is_file():
+                resolved_existing.append((img_path, rel))
+            else:
+                found = _resolve_existing_det_image(root_alias, rel)
+                if found is not None:
+                    resolved_existing.append((found, rel))
+        if not resolved_existing and resolved:
+            raise HTTPException(
+                status_code=404,
+                detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
+            )
+        resolved = resolved_existing
+
         preview_rel_paths: list[str] = []
         manifest_items: list[dict] = []
         for img_path, rel in resolved:
-            if not img_path.exists():
-                continue
             with Image.open(img_path) as im:
                 rgb = np.array(im.convert("RGB"))
             gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
@@ -396,6 +426,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "min_val": round(d_min, 3),
                     "max_val": round(d_max, 3),
                 }
+            )
+
+        if not manifest_items and resolved:
+            raise HTTPException(
+                status_code=404,
+                detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
             )
 
         manifest_path = out_dir / "depth_manifest.json"
@@ -444,6 +480,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         out_dir.mkdir(parents=True, exist_ok=True)
         overlays_dir = out_dir / "overlays"
         overlays_dir.mkdir(parents=True, exist_ok=True)
+
+        def _resolve_existing_det_image(alias: str, rel_p: str) -> Path | None:
+            clean = str(rel_p).replace("\\", "/").lstrip("/")
+            candidates = [(alias, clean)]
+            for pref in ("output/", "input/"):
+                if clean.startswith(pref):
+                    candidates.append((pref.rstrip("/"), clean[len(pref):]))
+            alt_alias = "input" if alias == "output" else "output"
+            candidates.append((alt_alias, clean))
+            for a, c in candidates:
+                try:
+                    cand = roots.resolve(a, c, require_writable=False)
+                    if cand.exists() and cand.is_file():
+                        return cand
+                except PathSafetyError:
+                    continue
+            return None
+
+        resolved_existing: list[tuple[Path, str]] = []
+        for img_path, rel in resolved:
+            if img_path.exists() and img_path.is_file():
+                resolved_existing.append((img_path, rel))
+            else:
+                found = _resolve_existing_det_image(root_alias, rel)
+                if found is not None:
+                    resolved_existing.append((found, rel))
+        if not resolved_existing and resolved:
+            raise HTTPException(
+                status_code=404,
+                detail=f"None of the {len(resolved)} selected images were found on disk (first tried: {resolved[0][0]}). Click 'Load Frames' first.",
+            )
+        resolved = resolved_existing
 
         preview_rel_paths: list[str] = []
         all_detections: list[dict] = []
