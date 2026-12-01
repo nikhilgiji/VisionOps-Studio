@@ -1,6 +1,5 @@
-# VisionOps Studio — Windows Post-Install Bootstrap Script
+# VisionOps Studio - Windows Post-Install Bootstrap Script (Pure ASCII for PowerShell 5.1)
 # Installs isolated Python 3.12 + PyTorch + Ultralytics + Transformers + ONNX + OpenCV + Default Models
-# Zero git or C++ compiler required (pure binary wheels).
 param(
     [string]$InstallDir = "$PSScriptRoot"
 )
@@ -10,12 +9,12 @@ New-Item -ItemType Directory -Force -Path "$InstallDir\var\state" | Out-Null
 Start-Transcript -Path "$InstallDir\var\state\bootstrap_install.log" -Append
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  VisionOps Studio V2.0 — Installing AI Runtime & Models" -ForegroundColor Cyan
+Write-Host "  VisionOps Studio V2.0 - Installing AI Runtime and Models" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 Set-Location $InstallDir
 
-# 1. Ensure uv (fast Python & package manager) is available
+# 1. Ensure uv (fast Python and package manager) is available
 $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
 if ($uvCmd) {
     $uvExe = $uvCmd.Source
@@ -34,7 +33,7 @@ if (-not (Test-Path "$InstallDir\.venv\Scripts\python.exe")) {
     & $uvExe venv --python 3.12 "$InstallDir\.venv"
 }
 
-# 3. Install VisionOps Studio + full AI stack (pure wheels — no git or C++ compiler needed)
+# 3. Install VisionOps Studio + full AI stack (pure wheels - no git or C++ compiler needed)
 Write-Host "[3/4] Installing PyTorch, Ultralytics, Transformers, ONNX Runtime, OpenCV, Safetensors..." -ForegroundColor Yellow
 & $uvExe pip install --python "$InstallDir\.venv\Scripts\python.exe" `
     "$InstallDir" `

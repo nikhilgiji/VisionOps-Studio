@@ -360,16 +360,16 @@ export default function App() {
     try {
       const outFolder = `${folderPrefix}_${Date.now().toString().slice(-4)}`;
       const res = await api.submitJob({
-        operation: 'video.extract_frames',
-        config: {
-          input_root_alias: 'input',
-          output_root_alias: 'output',
-          output_relative_dir: outFolder,
-          source_paths: [targetVid],
-          mode: 'every_nth',
-          every_nth: samVideoEveryNth,
-          naming: { prefix: filePrefix, suffix: '', zero_pad: 5, start_index: 0, include_source_stem: true, image_format: 'jpg' },
-        },
+        operation: 'video.extract',
+        input_root_alias: 'input',
+        output_root_alias: 'output',
+        output_relative_dir: outFolder,
+        source_paths: [targetVid],
+        mode: 'every_nth',
+        every_nth: samVideoEveryNth,
+        target_fps: 2,
+        offset: 0,
+        naming: { prefix: filePrefix, suffix: '', zero_pad: 5, start_index: 0, include_source_stem: true, image_format: 'jpg' },
       });
       const jobId = res.job.id;
       for (let attempt = 0; attempt < 25; attempt++) {
