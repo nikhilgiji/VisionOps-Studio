@@ -315,6 +315,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title = str((payload or {}).get("title") or "Select Folder").replace('"', "").replace("'", "")
         selected = ""
         try:
+            # Prefer native pywebview dialog when running inside the desktop window (100% reliable on Windows/macOS/Linux)
+            try:
+                import webview  # type: ignore[import-not-found]
+
+                if getattr(webview, "windows", None):
+                    picked = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+                    if picked and len(picked) > 0:
+                        return {"path": str(picked[0]), "cancelled": False}
+                    return {"path": "", "cancelled": True}
+            except Exception:
+                pass
+
             if sys.platform == "darwin":
                 res = subprocess.run(
                     ["osascript", "-e", f'POSIX path of (choose folder with prompt "{title}")'],
@@ -2397,6 +2409,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         manifests: list[str] = []
         for path in sorted(out_dir.rglob("*")):
             if not path.is_file() or path.is_symlink():
+                continue
+            rel_parts = path.relative_to(out_dir).parts
+            if any(part.startswith(".") for part in rel_parts):
                 continue
             rel = path.relative_to(out_dir).as_posix()
             if path.name in {"manifest.json", "manifest.csv", "COMPLETE.json"}:

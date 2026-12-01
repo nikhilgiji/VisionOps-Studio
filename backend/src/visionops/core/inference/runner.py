@@ -357,17 +357,20 @@ def run_video_inference_session(
     yolo_device = None
     runtime_backend = "builtin_telemetry_probe"
     runtime_note: str | None = None
-    if model_name != "builtin_telemetry_probe" and models_dir is not None:
+    is_depth_run = task == "depth" or "depth" in model_name.lower()
+    if model_name != "builtin_telemetry_probe" and models_dir is not None and not is_depth_run:
         candidate = models_dir / model_name
         yolo_model, yolo_device, load_err = _try_load_ultralytics(candidate)
-        if yolo_model is not None or task == "depth":
+        if yolo_model is not None:
             runtime_backend = f"ultralytics_yolo ({yolo_device})"
         else:
             runtime_backend = "telemetry_probe_fallback"
             runtime_note = load_err or f"Weight '{model_name}' not loaded by Ultralytics; using telemetry probe."
+    elif is_depth_run:
+        runtime_backend = "depth_colormap_estimator"
 
     annotated_dir = run_dir / "annotated"
-    if yolo_model is not None or task == "depth":
+    if yolo_model is not None or is_depth_run:
         annotated_dir.mkdir(parents=True, exist_ok=True)
 
     series: list[dict[str, Any]] = []
@@ -378,7 +381,7 @@ def run_video_inference_session(
 
     for idx, fpath in enumerate(frame_files):
         t0 = time.perf_counter()
-        if yolo_model is not None or task == "depth":
+        if yolo_model is not None:
             import cv2
             import numpy as np
 
@@ -415,7 +418,7 @@ def run_video_inference_session(
             # Render bounding boxes & segmentation masks according to config (default: both True)
             ann_bgr = r0.plot(boxes=plot_boxes, masks=plot_masks)
             cv2.imwrite(str(annotated_dir / f"ann_{idx:05d}.jpg"), ann_bgr)
-        elif task == "depth":
+        elif is_depth_run:
             import cv2
             import numpy as np
 
@@ -462,7 +465,8 @@ def run_video_inference_session(
         )
 
     annotated_video_rel: str | None = None
-    if yolo_model is not None or task == "depth":
+    is_depth_run = task == "depth" or "depth" in model_name.lower()
+    if yolo_model is not None or is_depth_run:
         out_mp4 = run_dir / "annotated_preview.mp4"
         if _stitch_annotated_video(annotated_dir, out_mp4, fps=8):
             annotated_video_rel = f"{output_relative_dir.strip('/')}/{run_id}/annotated_preview.mp4"
