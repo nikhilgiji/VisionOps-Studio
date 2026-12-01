@@ -2260,15 +2260,34 @@ export default function App() {
                     </button>
                     <button
                       onClick={async () => {
-                        const res = await api.exportLabelStudio({
-                          model_version: 'sam2-hiera-large',
-                          tasks: [{ image_url: '/data/local-files/?d=output/sample.jpg', original_width: 640, original_height: 360, predictions: [{ label: samLabel || 'Object', points_xy: [[64, 36], [320, 36], [320, 180], [64, 180]], score: 0.94 }] }],
-                        });
-                        setLsExportPreview(JSON.stringify(res.label_studio_json, null, 2));
+                        setError(null);
+                        try {
+                          let res = await api.exportLabelStudio({
+                            model_version: 'sam2-hiera-large',
+                            output_relative_dir: samOutDir.trim() || 'sam2_polygons',
+                          });
+                          if (!res.label_studio_json || (Array.isArray(res.label_studio_json) && res.label_studio_json.length === 0)) {
+                            res = await api.exportLabelStudio({
+                              model_version: 'sam2-hiera-large',
+                              tasks: [{ image_url: '/data/local-files/?d=output/sample.jpg', original_width: 640, original_height: 360, predictions: [{ label: samLabel || 'Object', points_xy: [[64, 36], [320, 36], [320, 180], [64, 180]], score: 0.94 }] }],
+                            });
+                          }
+                          const text = JSON.stringify(res.label_studio_json, null, 2);
+                          setLsExportPreview(text);
+                          const blob = new Blob([text], { type: 'application/json' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = 'sam2_polygon_labels.json';
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } catch (err) {
+                          setError(String(err));
+                        }
                       }}
                       className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
-                      Generate Sample Export
+                      Export Polygon Labels (.json)
                     </button>
                   </div>
                   {samStatus && (
@@ -3229,15 +3248,35 @@ export default function App() {
                         </select>
                         <button
                           onClick={async () => {
-                            const r = await api.exportBoxes({
-                              format: boxExportFmt,
-                              tasks: [{ image_url: 'sample_01.jpg', original_width: 640, original_height: 360, detections: [{ label: 'Object', box_xyxy: [64, 36, 320, 180], score: 0.93 }] }],
-                            });
-                            setBoxExportOut(JSON.stringify(r.data, null, 2));
+                            setError(null);
+                            try {
+                              let r = await api.exportBoxes({
+                                format: boxExportFmt,
+                                output_relative_dir: detOutDir.trim() || 'grounding_dino_boxes',
+                              });
+                              const isEmpty = !r.data || (typeof r.data === 'object' && Object.keys(r.data as Record<string, unknown>).length === 0) || (Array.isArray(r.data) && r.data.length === 0);
+                              if (isEmpty) {
+                                r = await api.exportBoxes({
+                                  format: boxExportFmt,
+                                  tasks: [{ image_url: 'sample_01.jpg', original_width: 640, original_height: 360, detections: [{ label: 'Object', box_xyxy: [64, 36, 320, 180], score: 0.93 }] }],
+                                });
+                              }
+                              const text = typeof r.data === 'string' ? r.data : JSON.stringify(r.data, null, 2);
+                              setBoxExportOut(text);
+                              const blob = new Blob([text], { type: 'application/json' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `detections_${boxExportFmt}.json`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            } catch (err) {
+                              setError(String(err));
+                            }
                           }}
                           className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
                         >
-                          Export Sample
+                          Export Labels
                         </button>
                       </div>
                     </div>

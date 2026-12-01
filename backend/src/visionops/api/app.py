@@ -699,6 +699,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def export_detection_boxes(payload: dict) -> dict:
         fmt = str(payload.get("format") or "coco").lower()
         tasks = payload.get("tasks") or []
+        out_rel = str(payload.get("output_relative_dir") or "").strip()
+        if not tasks and out_rel:
+            try:
+                out_dir = roots.resolve("output", out_rel, require_writable=False)
+                for fname in ("rtdetr_detections.json", "grounding_dino_detections.json"):
+                    det_file = out_dir / fname
+                    if det_file.exists():
+                        raw = json.loads(det_file.read_text(encoding="utf-8"))
+                        for item in raw.get("items", []):
+                            dets = [
+                                {
+                                    "label": d.get("label", "Object"),
+                                    "box_xyxy": d.get("bbox_xyxy") or d.get("box_xyxy") or [0, 0, 0, 0],
+                                    "score": d.get("score", 1.0),
+                                }
+                                for d in item.get("detections", [])
+                            ]
+                            tasks.append(
+                                {
+                                    "image_url": item.get("source", "image.jpg"),
+                                    "original_width": int(item.get("width", 640)),
+                                    "original_height": int(item.get("height", 360)),
+                                    "detections": dets,
+                                }
+                            )
+                        break
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(status_code=400, detail=f"Failed to read detections from {out_rel}: {exc}") from exc
         if fmt == "coco":
             return {"format": "coco", "data": export_boxes_coco(tasks)}
         if fmt == "yolo":
@@ -1179,6 +1207,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def export_label_studio_sample(payload: dict) -> dict:
         tasks = payload.get("tasks") or []
         model_version = str(payload.get("model_version") or "visionops-v1")
+        out_rel = str(payload.get("output_relative_dir") or "").strip()
+        if not tasks and out_rel:
+            try:
+                out_dir = roots.resolve("output", out_rel, require_writable=False)
+                ls_file = out_dir / "label_studio_predictions.json"
+                if ls_file.exists():
+                    data = json.loads(ls_file.read_text(encoding="utf-8"))
+                    return {"count": len(data) if isinstance(data, list) else 1, "label_studio_json": data}
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(status_code=400, detail=f"Failed to read polygon labels from {out_rel}: {exc}") from exc
         parsed_tasks = []
         for t in tasks:
             preds = [
