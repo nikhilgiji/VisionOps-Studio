@@ -5,6 +5,8 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-indigo.svg)](https://www.python.org/)
 [![Frontend](https://img.shields.io/badge/UI-React_%2B_TypeScript_%2B_Vite-violet.svg)](frontend/)
 [![Status](https://img.shields.io/badge/release-v2.0.0-emerald.svg)](CHANGELOG.md)
+[![Medium](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-000000?logo=medium&logoColor=white)](https://medium.com/@nikhilfrancisgiji/inside-visionops-studio-building-a-self-hosted-mcp-native-computer-vision-workspace-with-safe-c1abae9925bb)
+[![Medium](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-12100E.svg?logo=medium&logoColor=white)](https://medium.com/@nikhilfrancisgiji/inside-visionops-studio-building-a-self-hosted-mcp-native-computer-vision-workspace-with-safe-c1abae9925bb)
 
 **VisionOps Studio** is an open-source, self-hosted, performance-first computer vision engineering workspace. It replaces fragile one-off scripts with a modern dark/light browser studio, durable background worker, CLI, and Python SDK (`VisionOps` / `AsyncVisionOps`) for **video & image data engineering, Auto Segment (SAM 2 / SAM 3 / DINOv3), Auto Depth (Depth Anything V2), Auto Detect (Grounding DINO / RT-DETR-Large), Live Video Inference & MLflow-style Metrics, TIDE Model Evaluation, Integrations Hub (MinIO/S3, Label Studio, MLflow, SQL), VisionOps Agent & MCP, and Conversion Studio (ONNX / PyTorch JIT / CoreML)**.
 
@@ -130,6 +132,7 @@ Copy `.env.example` to `.env` to customize roots, ports, or database:
 
 ## Documentation & Project Health
 
+- **Medium Deep Dive:** [Inside VisionOps Studio: Building a Self-Hosted, MCP-Native Computer Vision Workspace with Safe Recursive Self-Improvement](https://medium.com/@nikhilfrancisgiji/inside-visionops-studio-building-a-self-hosted-mcp-native-computer-vision-workspace-with-safe-c1abae9925bb)
 - **User & Developer Docs:** [Getting Started](docs/getting-started.md) · [Workflows Guide](docs/workflows.md) · [Python SDK](docs/sdk.md) · [REST API & CLI](docs/api-and-cli.md)
 - **Architecture & Compatibility:** [ARCHITECTURE.md](ARCHITECTURE.md) · [MODEL_COMPATIBILITY.md](MODEL_COMPATIBILITY.md) · [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
 - **Security & Governance:** [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
