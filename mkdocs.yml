@@ -41,6 +41,7 @@ nav:
   - Workflows Guide: workflows.md
   - AI & Deployment Studios: ai-studios.md
   - Integrations Hub & Agent: integrations.md
+  - Architecture & Deep Dive: ARCHITECTURE_AND_DEEP_DIVE.md
   - Python SDK: sdk.md
   - REST API & CLI: api-and-cli.md
   - Roadmap:

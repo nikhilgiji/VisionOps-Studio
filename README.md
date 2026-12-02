@@ -21,29 +21,28 @@
 | **Video Studio** | Streaming multi-file browser upload, `ffprobe` inspection, `Every Nth Frame` & `Target FPS` extraction, **Side-by-Side Video Compare & Hard-Frame Extractor** (`VO-048`), live preview player, and atomic manifests. |
 | **Image Studio** | Visual thumbnail asset grid, Resize (`exact`, `fit`, `letterbox`), Rotate, Flip, Color, Format (`JPG`/`PNG`/`WEBP`), **Tiling & Seeded Augmentation** (`VO-021`), and exact inverse-coordinate provenance. |
 | **Dataset & QC** | User-configurable source-grouped `train`/`val`/`test` splits, corruption/duplicate/blur QC, **Dataset Doctor** (`VO-034`), **Visual Similarity Search**, **SQL-Like Query** (`VO-038`), and **SQL Metadata Sink** (`VO-047`). |
-| **Auto Segment** | **SAM 2.1 (`.pt` & Hugging Face `.safetensors`)**, SAM 3, DINOv3 + SAM 2 selector, video frame loader, polygon/point simplification controls, colored overlay frames, and normalized Label Studio `polygonlabels` export. |
-| **Auto Depth** | **Depth Anything V2** (Relative & Metric) + custom depth upload, 16-bit lossless PNG + colorized previews (`Inferno`, `Viridis`, `Plasma`, `Magma`, `Grayscale`), and video frame loader. |
-| **Auto Detect** | **Grounding DINO Tiny** (quoted comma-separated zero-shot prompts) & **RT-DETR-Large**, custom model upload, annotated box overlays, and COCO / YOLO / Label Studio export. |
-| **Live Inference & Metrics** | Load any trained weight (`.pt`, `.onnx`, `.jit`, `.safetensors`, `.gguf`, etc.) + optional YAML/JSON/TOML config, strict vs. auto-resize input-size handling, real Ultralytics boxes+masks video playback, per-frame **CSV/JSON export**, and **Interactive Plotly Dashboard** (`VO-049`). |
-| **Model Evaluation (TIDE)** | Dedicated **TIDE** error diagnostics tab (`Cls`, `Loc`, `Both`, `Dupe`, `Bg`, `Miss`) with JSON upload, configurable IoU threshold, visual bar chart, and remediation tips (`VO-040`). |
+| **Auto Segment** | **SAM 2.1 (`.pt` & Hugging Face `.safetensors`)**, SAM 3 & DINOv3 routing, video frame loader, polygon/point simplification controls, H.264 overlay video export + optional individual frames toggle, and real Label Studio `polygonlabels` download. |
+| **Auto Depth** | **Real Depth Anything V2 (Relative & Metric HF)** + **Custom ONNX Depth (`*depth*.onnx`)**, 16-bit lossless PNG + colorized previews (`Inferno`, `Viridis`, `Plasma`, `Magma`, `Grayscale`), overlay MP4 export, and optional frame saving. |
+| **Auto Detect** | **Grounding DINO Tiny** (quoted comma-separated zero-shot prompts), **RT-DETR-Large**, & custom Ultralytics models, overlay MP4 video export + optional individual frames toggle, and real COCO / YOLO / Label Studio download. |
+| **Live Inference & Metrics** | Load any trained weight (`.pt`, `.onnx`, `.jit`, `.safetensors`, `.gguf`, HF Depth snapshots, etc.) + optional YAML/JSON/TOML config, strict vs. auto-resize handling, real Ultralytics boxes+masks & real Depth Anything V2 playback, per-frame **CSV/JSON export**, and **Interactive Plotly Dashboard** (`VO-049`). |
+| **Model Evaluation (TIDE) & Self-Optimizer** | Dedicated **TIDE** error diagnostics (`Cls`, `Loc`, `Both`, `Dupe`, `Bg`, `Miss`) + **Deterministic Self-Optimizing Auto-Labeling Loop** that tunes thresholds, box caps, and prompt guidance via monotonic F1 gating and saves winning configs as versioned Presets (`VO-040`). |
 | **Conversion Studio** | Post-training PyTorch → **ONNX / PyTorch JIT (`.jit.pt`) / TorchScript / CoreML** with **FP32 / FP16 / INT8** precision and automatic **ONNX Runtime** verification (`VO-011`). |
 | **Integrations Hub** | 1-click **MinIO / S3** browser (download to `input/`, upload from `output/`), **Label Studio Direct Push**, **MLflow Tracking Server** sync, and **SQL** connector + `sdk.integrations.*`. |
-| **VisionOps Agent & MCP** | BYOM local/cloud LLM planner (**Ollama**, **vLLM**, **OpenAI**, **Gemini**) with mandatory approval gate, MCP discovery, **Agent Eval Arena**, **Model Advisor**, and **Active Learning** (`VO-032`–`035`). |
-| **Auto Model Bootstrap** | Zero weights packaged in git or executables — first launch automatically downloads default models into `./models/` (opt out via `VISIONOPS_SKIP_DEFAULT_MODEL_DOWNLOAD=true` or run `python -m visionops.download_models --all`). |
+| **VisionOps Agent & MCP** | BYOM local/cloud LLM planner (**Ollama**, **vLLM**, **OpenAI**, **Gemini**) with mandatory approval gate, MCP `streamable-http` discovery, **Agent Eval Arena**, **Model Advisor**, and **Active Learning** (`VO-032`–`035`). |
+| **Auto Model Bootstrap** | Zero weights packaged in git or executables — setup installs the AI runtime, FFmpeg, and downloads default open-source models into `./models/` (`visionops-download-models --only all`). |
 
 ---
 
-## Quick Start (3 Ways to Run)
+## Quick Start (4 Ways to Run)
 
-### Option 1: Standalone Executables (Windows, macOS, Linux — No Python/Node Needed)
-1. Go to [**GitHub Releases**](../../releases) and download the binary for your OS:
-   - `visionops-studio-windows.exe` (Windows)
-   - `visionops-studio-macos` (macOS)
-   - `visionops-studio-linux` (Linux)
-2. Ensure `ffmpeg` and `ffprobe` are installed on your system `PATH`.
-3. Run the executable—it starts the API, durable worker, and opens **http://127.0.0.1:8080** automatically.
+### Option 1: Windows Desktop Installer (Recommended for Windows — Auto GPU/CPU)
+1. Download **`VisionOpsStudio-Setup.exe`** from [**GitHub Releases**](../../releases).
+2. Run the installer — inside the setup window it automatically creates an isolated Python 3.12 environment, detects **NVIDIA CUDA GPUs (`nvidia-smi`)** (installing CUDA 12.4 PyTorch + `onnxruntime-gpu`, or CPU wheels automatically), installs FFmpeg, and downloads the default open-source models.
+3. Launch **VisionOps Studio** from your Desktop or Start Menu — it opens directly as a native desktop window (no terminal popup).
 
-### Option 2: Docker Compose (Recommended for Servers)
+### Option 2: Docker & Docker Compose (CPU or NVIDIA CUDA GPU)
+
+#### A. Run on CPU
 ```bash
 # Default (local SQLite durable job store)
 docker compose up --build
@@ -54,21 +53,66 @@ echo "POSTGRES_PASSWORD=change-me-strong-password" >> .env
 docker compose --profile postgres up --build
 ```
 
-### Option 3: Build from Source (Developers)
+#### B. Run with NVIDIA GPU (CUDA 12.4 + ONNX Runtime GPU)
+**Prerequisites on the host machine:**
+1. An NVIDIA GPU with up-to-date NVIDIA drivers (`nvidia-smi` works on the host).
+2. [**Docker Engine**](https://docs.docker.com/engine/install/) + [**Docker Compose v2**](https://docs.docker.com/compose/install/).
+3. [**NVIDIA Container Toolkit**](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) installed and configured (`sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`).
+
+Verify Docker can access your NVIDIA GPU:
+```bash
+docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+```
+
+Launch VisionOps Studio with full GPU acceleration (`docker/Dockerfile.gpu` builds the React UI, installs FFmpeg, CUDA 12.4 PyTorch, Ultralytics, Transformers, and `onnxruntime-gpu`):
+```bash
+# 1. (Optional) Pre-download default open-source models into ./models/ on your host
+docker compose -f compose.yaml -f compose.gpu.yaml run --rm api \
+  visionops-download-models --models-dir /app/models --only all
+
+# 2. Start API + GPU Worker + Built UI on http://127.0.0.1:8080
+docker compose -f compose.yaml -f compose.gpu.yaml up --build
+```
+
+**Customizing host directories (videos, outputs, models):**
+```bash
+VISIONOPS_INPUT_HOST=/mnt/nas/videos \
+VISIONOPS_OUTPUT_HOST=/mnt/nas/visionops_out \
+VISIONOPS_MODELS_HOST=/mnt/fast_ssd/models \
+docker compose -f compose.yaml -f compose.gpu.yaml up --build
+```
+
+Confirm GPU acceleration is active in the running container:
+```bash
+curl http://127.0.0.1:8080/api/v1/devices
+# Expected: {"gpu_available": true, "mode": "cuda", "devices": ["cuda:0"], "note": "NVIDIA CUDA GPU detected."}
+```
+
+### Option 3: Linux & macOS 1-Command Local Installer (Auto CUDA / Apple Silicon MPS)
+```bash
+./scripts/install_local.sh        # Auto-detects NVIDIA CUDA (Linux), Apple Silicon MPS (macOS), or CPU
+./scripts/install_local.sh --gpu  # Force CUDA 12.4 PyTorch + onnxruntime-gpu
+./scripts/install_local.sh --cpu  # Force CPU-only stack
+
+# Launch desktop studio (API + worker + UI)
+.venv/bin/python -m visionops.desktop
+```
+
+### Option 4: Build from Source (Developers)
 **Prerequisites:** Python 3.12+, Node.js 20+, and `ffmpeg`/`ffprobe`.
 
 ```bash
 # 1. Create & activate virtual environment
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ai]"         # Use ".[dev,gpu]" for onnxruntime-gpu
 
 # 2. Build the React UI (served directly by FastAPI)
 npm --prefix frontend install
 npm --prefix frontend run build
 
-# 3. (Optional) Generate a synthetic 10s 30fps test video into data/input/
-python scripts/generate_fixtures.py
+# 3. Download default models (SAM 2, Depth Anything V2, Grounding DINO, RT-DETR)
+visionops-download-models --only all
 
 # 4. Start API + Dashboard (Terminal 1) and Worker (Terminal 2)
 uvicorn visionops.api.app:create_app --factory --host 127.0.0.1 --port 8080
@@ -131,7 +175,7 @@ Copy `.env.example` to `.env` to customize roots, ports, or database:
 ## Documentation & Project Health
 
 - **User & Developer Docs:** [Getting Started](docs/getting-started.md) · [Workflows Guide](docs/workflows.md) · [Python SDK](docs/sdk.md) · [REST API & CLI](docs/api-and-cli.md)
-- **Architecture & Compatibility:** [ARCHITECTURE.md](ARCHITECTURE.md) · [MODEL_COMPATIBILITY.md](MODEL_COMPATIBILITY.md) · [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
+- **Architecture & Deep Dive:** [Architecture & Technical Deep Dive (Medium-Ready)](docs/ARCHITECTURE_AND_DEEP_DIVE.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [MODEL_COMPATIBILITY.md](MODEL_COMPATIBILITY.md) · [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
 - **Security & Governance:** [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
 - **Roadmap:** [Engineering Feature Matrix](docs/engineering/FEATURE_MATRIX_BY_VERSION.md) · [Product Roadmap & Ship Criteria](docs/product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md)
 
