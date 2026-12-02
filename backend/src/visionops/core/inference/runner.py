@@ -283,6 +283,7 @@ def run_video_inference_session(
     input_height: int | None = None,
     auto_resize: bool = False,
     resize_mode: str = "letterbox",
+    save_frames: bool = False,
 ) -> dict[str, Any]:
     """Run frame-by-frame inference on a video and return MLflow-style metrics + annotated preview."""
     applied_config: dict[str, Any] = {}
@@ -488,7 +489,14 @@ def run_video_inference_session(
     if yolo_model is not None or depth_predictor is not None:
         out_mp4 = run_dir / "annotated_preview.mp4"
         if _stitch_annotated_video(annotated_dir, out_mp4, fps=8):
-            annotated_video_rel = f"{output_relative_dir.strip('/')}/{run_id}/annotated_preview.mp4"
+            if not Path(output_relative_dir).is_absolute():
+                annotated_video_rel = f"{output_relative_dir.strip('/')}/{run_id}/annotated_preview.mp4"
+            if not save_frames:
+                import shutil
+
+                shutil.rmtree(frames_dir, ignore_errors=True)
+                shutil.rmtree(annotated_dir, ignore_errors=True)
+                shutil.rmtree(depth_16_dir, ignore_errors=True)
 
     sorted_lat = sorted(latencies)
     p95_idx = min(len(sorted_lat) - 1, int(len(sorted_lat) * 0.95)) if sorted_lat else 0

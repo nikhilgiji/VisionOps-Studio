@@ -66,8 +66,10 @@ export const api = {
     }
     return res.json() as Promise<{ root_alias: string; relative_path: string; size_bytes: number }>;
   },
-  images: (rootAlias: 'output' | 'input' = 'output') =>
-    req<{ count: number; items: MediaEntry[] }>(`/api/v1/images?root_alias=${rootAlias}`),
+  images: (rootAlias: 'output' | 'input' = 'output', relativeDir?: string) =>
+    req<{ count: number; items: MediaEntry[] }>(
+      `/api/v1/images?root_alias=${rootAlias}${relativeDir ? `&relative_dir=${encodeURIComponent(relativeDir)}` : ''}`
+    ),
   probe: (relative_path: string) =>
     req<{ metadata: VideoMetadata }>('/api/v1/videos/probe', {
       method: 'POST',
@@ -180,8 +182,12 @@ export const api = {
     req<{
       model_id: string;
       images_processed: number;
+      output_dir?: string;
       output_file: string;
       overlay_relative_paths?: string[];
+      overlay_video_file?: string | null;
+      overlay_video_relative_path?: string | null;
+      frames_saved?: boolean;
       label_studio_json: unknown[];
     }>(
       '/api/v1/segmentation/predict',
@@ -243,10 +249,24 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: title || 'Select Folder' }),
     }),
+  pickFile: (title?: string) =>
+    req<{ path: string; cancelled: boolean }>('/api/v1/system/pick-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: title || 'Select Image File' }),
+    }),
   depthModels: () =>
     req<{ models: { model_id: string; display_name: string; depth_type: string; available: boolean; unavailable_reason: string | null }[] }>('/api/v1/depth/models'),
   runDepthPredict: (payload: Record<string, unknown>) =>
-    req<{ images_processed: number; output_dir: string; preview_relative_paths: string[]; manifest_file: string }>('/api/v1/depth/predict', {
+    req<{
+      images_processed: number;
+      output_dir: string;
+      preview_relative_paths: string[];
+      overlay_video_file?: string | null;
+      overlay_video_relative_path?: string | null;
+      frames_saved?: boolean;
+      manifest_file: string;
+    }>('/api/v1/depth/predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -254,7 +274,17 @@ export const api = {
   detectionModels: () =>
     req<{ models: { model_id: string; display_name: string; supported_modes: string[]; available: boolean; unavailable_reason: string | null }[] }>('/api/v1/detection/models'),
   runDetectionPredict: (payload: Record<string, unknown>) =>
-    req<{ model_id: string; images_processed: number; total_boxes: number; output_dir: string; output_file: string; preview_relative_paths: string[] }>('/api/v1/detection/predict', {
+    req<{
+      model_id: string;
+      images_processed: number;
+      total_boxes: number;
+      output_dir: string;
+      output_file: string;
+      preview_relative_paths: string[];
+      overlay_video_file?: string | null;
+      overlay_video_relative_path?: string | null;
+      frames_saved?: boolean;
+    }>('/api/v1/detection/predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -435,6 +465,7 @@ export const api = {
     input_height?: number | null;
     auto_resize?: boolean;
     resize_mode?: 'letterbox' | 'stretch';
+    save_frames?: boolean;
   }) =>
     req<{
       run: {

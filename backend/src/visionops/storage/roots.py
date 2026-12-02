@@ -103,7 +103,26 @@ class SafeRootManager:
         root = self.get_root(alias)
         root_real = root.path.resolve()
         start_dir = self.resolve(alias, relative_dir)
-        if not start_dir.exists() or not start_dir.is_dir():
+        if not start_dir.exists():
+            return []
+        if start_dir.is_file():
+            ext = start_dir.suffix.lower()
+            if ext not in allowed_extensions:
+                return []
+            resolved = start_dir.resolve()
+            rel_str = resolved.relative_to(root_real).as_posix() if resolved.is_relative_to(root_real) else str(resolved)
+            st = resolved.stat()
+            return [
+                MediaEntry(
+                    root_alias=alias,
+                    relative_path=rel_str,
+                    name=resolved.name,
+                    size_bytes=st.st_size,
+                    mtime=st.st_mtime,
+                    extension=ext,
+                )
+            ]
+        if not start_dir.is_dir():
             return []
 
         entries: list[MediaEntry] = []
@@ -121,7 +140,12 @@ class SafeRootManager:
                         entry_path = Path(entry.path)
                         try:
                             resolved = entry_path.resolve()
-                            rel = resolved.relative_to(root_real)
+                            if resolved.is_relative_to(root_real):
+                                rel_str = resolved.relative_to(root_real).as_posix()
+                            elif self._allow_local_absolute_paths:
+                                rel_str = str(resolved)
+                            else:
+                                continue
                         except (OSError, ValueError):
                             continue
 
@@ -135,7 +159,7 @@ class SafeRootManager:
                                 entries.append(
                                     MediaEntry(
                                         root_alias=alias,
-                                        relative_path=rel.as_posix(),
+                                        relative_path=rel_str,
                                         name=entry.name,
                                         size_bytes=st.st_size,
                                         mtime=st.st_mtime,

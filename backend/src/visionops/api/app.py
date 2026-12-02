@@ -399,6 +399,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return {"path": selected, "cancelled": not bool(selected)}
 
+    @app.post("/api/v1/system/pick-file")
+    def pick_local_file(payload: dict | None = None) -> dict:
+        import subprocess
+
+        title = str((payload or {}).get("title") or "Select Image File").replace('"', "").replace("'", "")
+        selected = ""
+        try:
+            try:
+                import webview  # type: ignore[import-not-found]
+
+                if getattr(webview, "windows", None):
+                    file_types = ("Image Files (*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff)", "All files (*.*)")
+                    picked = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False, file_types=file_types)
+                    if picked and len(picked) > 0:
+                        return {"path": str(picked[0]), "cancelled": False}
+                    return {"path": "", "cancelled": True}
+            except Exception:
+                pass
+
+            if sys.platform == "darwin":
+                res = subprocess.run(
+                    ["osascript", "-e", f'POSIX path of (choose file with prompt "{title}" of type {{"public.image"}})'],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if res.returncode == 0:
+                    selected = res.stdout.strip()
+            elif os.name == "nt":
+                tk_code = (
+                    "import tkinter as tk; from tkinter import filedialog; "
+                    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+                    f'p = filedialog.askopenfilename(title="{title}", filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"), ("All files", "*.*")]); '
+                    "print(p or ''); r.destroy()"
+                )
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                res = subprocess.run(
+                    [sys.executable, "-c", tk_code],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    creationflags=creationflags,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    selected = res.stdout.strip()
+            else:
+                if shutil.which("zenity"):
+                    res = subprocess.run(
+                        ["zenity", "--file-selection", f"--title={title}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if res.returncode == 0:
+                        selected = res.stdout.strip()
+                else:
+                    tk_code = f'import tkinter as tk; from tkinter import filedialog; r=tk.Tk(); r.withdraw(); print(filedialog.askopenfilename(title="{title}") or "")'
+                    res = subprocess.run([sys.executable, "-c", tk_code], capture_output=True, text=True, timeout=120)
+                    if res.returncode == 0:
+                        selected = res.stdout.strip()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"File picker failed: {exc}") from exc
+
+        return {"path": selected, "cancelled": not bool(selected)}
+
     @app.get("/api/v1/health/ready")
     def health_ready() -> dict:
         ffmpeg_ok = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
@@ -436,6 +501,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/models")
     def list_models() -> dict:
         return {"models": get_model_registry()}
+
+    def _compile_overlay_video(frame_paths: list[Path], out_mp4: Path, fps: int = 8) -> bool:
+        """Compile an ordered list of overlay images into a browser-compatible H.264 MP4 video."""
+        import subprocess
+        import tempfile
+
+        valid = [p for p in frame_paths if p.exists() and p.is_file()]
+        if not valid or not shutil.which("ffmpeg"):
+            return False
+        with tempfile.TemporaryDirectory(prefix="vo_vid_") as td:
+            td_path = Path(td)
+            for idx, src in enumerate(valid):
+                shutil.copy2(src, td_path / f"f_{idx:05d}.jpg")
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-framerate",
+                str(max(1, fps)),
+                "-i",
+                str(td_path / "f_%05d.jpg"),
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(out_mp4),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            return res.returncode == 0 and out_mp4.exists()
 
     @app.get("/api/v1/depth/models")
     def list_depth_models() -> dict:
@@ -501,7 +600,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
 
         out_dir.mkdir(parents=True, exist_ok=True)
+        save_frames = bool(payload.get("save_frames", False))
         preview_rel_paths: list[str] = []
+        color_frame_paths: list[Path] = []
+        raw_frame_paths: list[Path] = []
         manifest_items: list[dict] = []
         for img_path, rel in resolved:
             try:
@@ -519,24 +621,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:  # noqa: BLE001
                 raise HTTPException(status_code=500, detail=f"Depth estimation failed on {img_path.name}: {exc}") from exc
 
+            color_frame_paths.append(color_path)
+            raw_frame_paths.append(raw_16_path)
             color_name = color_path.name
-            if not Path(out_rel).is_absolute():
+            if save_frames and not Path(out_rel).is_absolute():
                 preview_rel_paths.append(f"{out_rel.strip('/')}/{color_name}")
             manifest_items.append(
                 {
                     "source": rel,
                     "model_id": model_choice,
                     "backend": predictor.backend_name,
-                    "depth_16bit_file": raw_16_path.name,
-                    "depth_color_file": color_name,
+                    "depth_16bit_file": raw_16_path.name if save_frames else None,
+                    "depth_color_file": color_name if save_frames else None,
                     "min_val": round(d_min, 3),
                     "max_val": round(d_max, 3),
                 }
             )
 
+        overlay_video_path = out_dir / "depth_overlay.mp4"
+        video_ok = _compile_overlay_video(color_frame_paths, overlay_video_path, fps=8)
+        overlay_video_rel = (
+            f"{out_rel.strip('/')}/{overlay_video_path.name}" if (video_ok and not Path(out_rel).is_absolute()) else None
+        )
+        if not save_frames and video_ok:
+            for p in color_frame_paths + raw_frame_paths:
+                p.unlink(missing_ok=True)
+
         manifest_path = out_dir / "depth_manifest.json"
         manifest_path.write_text(
-            json.dumps({"model_id": model_choice, "backend": predictor.backend_name, "colormap": colormap_name, "items": manifest_items}, indent=2),
+            json.dumps(
+                {
+                    "model_id": model_choice,
+                    "backend": predictor.backend_name,
+                    "colormap": colormap_name,
+                    "save_frames": save_frames,
+                    "overlay_video_file": overlay_video_path.name if video_ok else None,
+                    "items": manifest_items,
+                },
+                indent=2,
+            ),
             encoding="utf-8",
         )
         return {
@@ -545,6 +668,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "images_processed": len(manifest_items),
             "output_dir": str(out_dir),
             "preview_relative_paths": preview_rel_paths,
+            "overlay_video_file": str(overlay_video_path) if video_ok else None,
+            "overlay_video_relative_path": overlay_video_rel,
+            "frames_saved": save_frames,
             "manifest_file": str(manifest_path),
         }
 
@@ -621,10 +747,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         resolved = resolved_existing
 
+        save_frames = bool(payload.get("save_frames", False))
         out_dir.mkdir(parents=True, exist_ok=True)
         overlays_dir = out_dir / "overlays"
         overlays_dir.mkdir(parents=True, exist_ok=True)
         preview_rel_paths: list[str] = []
+        overlay_paths: list[Path] = []
         all_detections: list[dict] = []
         total_boxes = 0
 
@@ -662,10 +790,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         boxes_out.append({"label": lbl, "score": sc, "bbox_xyxy": [x1, y1, x2, y2]})
                 total_boxes += len(boxes_out)
                 ov_name = f"{img_path.stem}_boxes.jpg"
-                cv2.imwrite(str(overlays_dir / ov_name), r0.plot(boxes=True))
-                if not Path(out_rel).is_absolute():
+                ov_file = overlays_dir / ov_name
+                cv2.imwrite(str(ov_file), r0.plot(boxes=True))
+                overlay_paths.append(ov_file)
+                if save_frames and not Path(out_rel).is_absolute():
                     preview_rel_paths.append(f"{out_rel.strip('/')}/overlays/{ov_name}")
                 all_detections.append({"source": rel, "width": w, "height": h, "detections": boxes_out})
+
+            overlay_video_path = out_dir / "detections_overlay.mp4"
+            video_ok = _compile_overlay_video(overlay_paths, overlay_video_path, fps=8)
+            overlay_video_rel = (
+                f"{out_rel.strip('/')}/{overlay_video_path.name}" if (video_ok and not Path(out_rel).is_absolute()) else None
+            )
+            if not save_frames and video_ok:
+                shutil.rmtree(overlays_dir, ignore_errors=True)
 
             out_json = out_dir / "rtdetr_detections.json"
             out_json.write_text(json.dumps({"model": model_choice, "items": all_detections}, indent=2), encoding="utf-8")
@@ -676,6 +814,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "output_dir": str(out_dir),
                 "output_file": str(out_json),
                 "preview_relative_paths": preview_rel_paths,
+                "overlay_video_file": str(overlay_video_path) if video_ok else None,
+                "overlay_video_relative_path": overlay_video_rel,
+                "frames_saved": save_frames,
             }
 
         # Route 2: Grounding DINO Tiny (Zero-Shot Text-Prompted)
@@ -725,10 +866,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             total_boxes += len(boxes_out)
             ov_name = f"{img_path.stem}_boxes.jpg"
-            cv2.imwrite(str(overlays_dir / ov_name), img_bgr)
-            if not Path(out_rel).is_absolute():
+            ov_file = overlays_dir / ov_name
+            cv2.imwrite(str(ov_file), img_bgr)
+            overlay_paths.append(ov_file)
+            if save_frames and not Path(out_rel).is_absolute():
                 preview_rel_paths.append(f"{out_rel.strip('/')}/overlays/{ov_name}")
             all_detections.append({"source": rel, "width": w, "height": h, "detections": boxes_out})
+
+        overlay_video_path = out_dir / "detections_overlay.mp4"
+        video_ok = _compile_overlay_video(overlay_paths, overlay_video_path, fps=8)
+        overlay_video_rel = (
+            f"{out_rel.strip('/')}/{overlay_video_path.name}" if (video_ok and not Path(out_rel).is_absolute()) else None
+        )
+        if not save_frames and video_ok:
+            shutil.rmtree(overlays_dir, ignore_errors=True)
 
         out_json = out_dir / "grounding_dino_detections.json"
         out_json.write_text(json.dumps({"model": "grounding-dino-tiny", "prompt": text_prompt, "items": all_detections}, indent=2), encoding="utf-8")
@@ -739,6 +890,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "output_dir": str(out_dir),
             "output_file": str(out_json),
             "preview_relative_paths": preview_rel_paths,
+            "overlay_video_file": str(overlay_video_path) if video_ok else None,
+            "overlay_video_relative_path": overlay_video_rel,
+            "frames_saved": save_frames,
         }
 
     @app.post("/api/v1/exports/boxes")
@@ -1007,6 +1161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     input_height=int(raw_h) if raw_h not in (None, "", 0) else None,
                     auto_resize=bool(payload.get("auto_resize", False)),
                     resize_mode=str(payload.get("resize_mode") or "letterbox"),
+                    save_frames=bool(payload.get("save_frames", False)),
                 )
                 run_store.append_run(run)
                 created_runs.append(run)
@@ -1373,10 +1528,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             (14, 165, 233),
             (168, 85, 247),
         ]
+        save_frames = bool(payload.get("save_frames", False))
         out_dir.mkdir(parents=True, exist_ok=True)
         overlays_dir = out_dir / "overlays"
         overlays_dir.mkdir(parents=True, exist_ok=True)
         overlay_rel_paths: list[str] = []
+        overlay_file_paths: list[Path] = []
 
         tasks = []
         for img_path, rel in resolved:
@@ -1416,9 +1573,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ov_name = f"{img_path.stem}_overlay.jpg"
                 ov_path = overlays_dir / ov_name
                 composited.save(ov_path, format="JPEG", quality=92)
-                overlay_rel_paths.append(f"{out_rel}/overlays/{ov_name}".lstrip("/"))
+                overlay_file_paths.append(ov_path)
+                if save_frames and not Path(out_rel).is_absolute():
+                    overlay_rel_paths.append(f"{out_rel}/overlays/{ov_name}".lstrip("/"))
 
             tasks.append({"image_url": f"/data/local-files/?d={root_alias}/{rel}", "original_width": w, "original_height": h, "predictions": preds})
+
+        overlay_video_path = out_dir / "segmentation_overlay.mp4"
+        video_ok = _compile_overlay_video(overlay_file_paths, overlay_video_path, fps=8)
+        overlay_video_rel = (
+            f"{out_rel.strip('/')}/{overlay_video_path.name}" if (video_ok and not Path(out_rel).is_absolute()) else None
+        )
+        if not save_frames and video_ok:
+            shutil.rmtree(overlays_dir, ignore_errors=True)
 
         ls_json = export_label_studio_predictions(tasks, model_version=cap.model_id)
         out_file = out_dir / "label_studio_predictions.json"
@@ -1426,8 +1593,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "model_id": cap.model_id,
             "images_processed": len(tasks),
+            "output_dir": str(out_dir),
             "output_file": str(out_file),
             "overlay_relative_paths": overlay_rel_paths,
+            "overlay_video_file": str(overlay_video_path) if video_ok else None,
+            "overlay_video_relative_path": overlay_video_rel,
+            "frames_saved": save_frames,
             "label_studio_json": ls_json,
         }
 

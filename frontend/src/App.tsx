@@ -287,6 +287,14 @@ export default function App() {
   const [samMaxPolygons, setSamMaxPolygons] = useState<number>(20);
   const [samMaxPoints, setSamMaxPoints] = useState<number>(24);
   const [samOutDir, setSamOutDir] = useState<string>('sam2_polygons');
+  const [samSaveFrames, setSamSaveFrames] = useState<boolean>(false);
+  const [samVideoRel, setSamVideoRel] = useState<string | null>(null);
+  const [depthSaveFrames, setDepthSaveFrames] = useState<boolean>(false);
+  const [depthVideoRel, setDepthVideoRel] = useState<string | null>(null);
+  const [detSaveFrames, setDetSaveFrames] = useState<boolean>(false);
+  const [detVideoRel, setDetVideoRel] = useState<string | null>(null);
+  const [infSaveFrames, setInfSaveFrames] = useState<boolean>(false);
+  const [imgSourceLabel, setImgSourceLabel] = useState<string>('');
   const [samRunning, setSamRunning] = useState<boolean>(false);
   const [lsExportPreview, setLsExportPreview] = useState<string | null>(null);
   const [convCaps, setConvCaps] = useState<Record<string, boolean> | null>(null);
@@ -1465,13 +1473,63 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
                       <div>
                         <h2 className="text-sm font-semibold text-slate-900">Visual Asset Grid</h2>
-                        <p className="text-xs text-slate-500">Click thumbnails to select ({selectedImages.length} of {imageEntries.length})</p>
+                        <p className="text-xs text-slate-500">
+                          Click thumbnails to select ({selectedImages.length} of {imageEntries.length})
+                          {imgSourceLabel ? ` · ${imgSourceLabel}` : ''}
+                        </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <select value={imgRoot} onChange={(e) => setImgRoot(e.target.value as 'output' | 'input')} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={imgRoot}
+                          onChange={(e) => {
+                            setImgSourceLabel('');
+                            setImgRoot(e.target.value as 'output' | 'input');
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                        >
                           <option value="output">Root: output</option>
                           <option value="input">Root: input</option>
                         </select>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setError(null);
+                            try {
+                              const picked = await api.pickFolder('Select Image Folder');
+                              if (!picked.cancelled && picked.path) {
+                                const res = await api.images('output', picked.path);
+                                setImageEntries(res.items);
+                                setSelectedImages(res.items.slice(0, 60).map((i) => i.relative_path));
+                                setImgSourceLabel(picked.path);
+                              }
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'Failed to load folder');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" /> Browse Folder
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setError(null);
+                            try {
+                              const picked = await api.pickFile('Select Single Image');
+                              if (!picked.cancelled && picked.path) {
+                                const res = await api.images('output', picked.path);
+                                setImageEntries(res.items);
+                                setSelectedImages(res.items.map((i) => i.relative_path));
+                                setImgSourceLabel(picked.path);
+                              }
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'Failed to load image');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" /> Browse Image
+                        </button>
                         <button onClick={() => setSelectedImages(imageEntries.slice(0, 60).map((i) => i.relative_path))} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
                           All
                         </button>
@@ -2173,12 +2231,22 @@ export default function App() {
                       <FolderPickerInput value={samOutDir} onChange={setSamOutDir} placeholder="sam2_polygons" title="Select Auto Segment Output Folder" />
                     </div>
                   </div>
+                  <label className="mb-3 inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={samSaveFrames}
+                      onChange={(e) => setSamSaveFrames(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    Also save individual overlay frames (unchecked = save overlay video only)
+                  </label>
                   <div className="flex flex-wrap items-center gap-3 mb-4">
                     <button
                       disabled={samRunning || selectedImages.length === 0}
                       onClick={async () => {
                         setSamRunning(true);
                         setSamStatus(null);
+                        setSamVideoRel(null);
                         setError(null);
                         try {
                           const res = await api.runSam2Predict({
@@ -2189,10 +2257,13 @@ export default function App() {
                             label: samLabel.trim() || 'Object',
                             max_polygons: samMaxPolygons,
                             max_points_per_polygon: samMaxPoints,
+                            save_frames: samSaveFrames,
                           });
                           setSamOverlays(res.overlay_relative_paths || []);
+                          setSamVideoRel(res.overlay_video_relative_path || null);
                           setLsExportPreview(JSON.stringify(res.label_studio_json, null, 2));
-                          setSamStatus(`Finished — segmented ${res.images_processed} image(s) and saved overlays + polygon labels.`);
+                          const vidNote = res.overlay_video_file ? ` · Saved overlay video: ${res.overlay_video_file}` : '';
+                          setSamStatus(`Finished — segmented ${res.images_processed} image(s)${samSaveFrames ? ' + saved frames' : ''}${vidNote}`);
                         } catch (e) {
                           setError(e instanceof Error ? e.message : 'SAM 2 prediction failed');
                         } finally {
@@ -2239,6 +2310,16 @@ export default function App() {
                     <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                       <span>{samStatus}</span>
+                    </div>
+                  )}
+                  {samVideoRel && (
+                    <div className="mb-4">
+                      <div className="mb-1.5 text-xs font-semibold text-slate-700">Saved Segmentation Overlay Video</div>
+                      <video
+                        controls
+                        className="max-h-72 w-full rounded-xl border border-slate-200 bg-black"
+                        src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(samVideoRel)}`}
+                      />
                     </div>
                   )}
                   {samOverlays.length > 0 && (
@@ -2567,7 +2648,16 @@ export default function App() {
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900"
                       />
                     </div>
-                    <div className="flex items-end">
+                    <div className="flex flex-col justify-end gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={infSaveFrames}
+                          onChange={(e) => setInfSaveFrames(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                        />
+                        Save individual frames
+                      </label>
                       <button
                         disabled={infRunning || (infInputMode === 'single' ? !infSelectedVideo : !infVideoFolder.trim())}
                         onClick={async () => {
@@ -2590,6 +2680,7 @@ export default function App() {
                               input_height: infInputHeight ? Number(infInputHeight) : null,
                               auto_resize: infAutoResize,
                               resize_mode: infResizeMode,
+                              save_frames: infSaveFrames,
                             });
                             setInfActiveRun(res.run);
                             const all = await api.inferenceRuns();
@@ -2927,11 +3018,23 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={depthSaveFrames}
+                        onChange={(e) => setDepthSaveFrames(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      Also save individual depth frames (unchecked = save overlay video only)
+                    </label>
+                  </div>
                   <button
                     disabled={depthRunning || selectedImages.length === 0}
                     onClick={async () => {
                       setDepthRunning(true);
                       setDepthStatus(null);
+                      setDepthVideoRel(null);
                       setError(null);
                       try {
                         const res = await api.runDepthPredict({
@@ -2940,9 +3043,12 @@ export default function App() {
                           relative_paths: selectedImages.slice(0, 20),
                           output_relative_dir: depthOutDir.trim() || 'depth_maps',
                           colormap: depthColormap,
+                          save_frames: depthSaveFrames,
                         });
                         setDepthPreviews(res.preview_relative_paths || []);
-                        setDepthStatus(`Finished — generated ${res.images_processed} depth map(s) in ${res.output_dir}`);
+                        setDepthVideoRel(res.overlay_video_relative_path || null);
+                        const vidNote = res.overlay_video_file ? ` · Saved overlay video: ${res.overlay_video_file}` : '';
+                        setDepthStatus(`Finished — processed ${res.images_processed} frame(s)${depthSaveFrames ? ' + saved frames' : ''} in ${res.output_dir}${vidNote}`);
                       } catch (err) {
                         setError(String(err));
                       } finally {
@@ -2958,6 +3064,16 @@ export default function App() {
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                       <span>{depthStatus}</span>
+                    </div>
+                  )}
+                  {depthVideoRel && (
+                    <div>
+                      <div className="mb-1.5 text-xs font-semibold text-slate-700">Saved Depth Overlay Video</div>
+                      <video
+                        controls
+                        className="max-h-72 w-full rounded-xl border border-slate-200 bg-black"
+                        src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(depthVideoRel)}`}
+                      />
                     </div>
                   )}
 
@@ -3114,11 +3230,23 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={detSaveFrames}
+                        onChange={(e) => setDetSaveFrames(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      Also save individual detection frames (unchecked = save overlay video only)
+                    </label>
+                  </div>
                   <button
                     disabled={detRunning || selectedImages.length === 0}
                     onClick={async () => {
                       setDetRunning(true);
                       setDetStatus(null);
+                      setDetVideoRel(null);
                       setError(null);
                       try {
                         const res = await api.runDetectionPredict({
@@ -3129,9 +3257,12 @@ export default function App() {
                           max_boxes: detMaxBoxes,
                           box_threshold: detThreshold,
                           output_relative_dir: detOutDir.trim() || 'grounding_dino_boxes',
+                          save_frames: detSaveFrames,
                         });
                         setDetPreviews(res.preview_relative_paths || []);
-                        setDetStatus(`Finished — detected ${res.total_boxes} box(es) across ${res.images_processed} image(s) in ${res.output_dir}`);
+                        setDetVideoRel(res.overlay_video_relative_path || null);
+                        const vidNote = res.overlay_video_file ? ` · Saved overlay video: ${res.overlay_video_file}` : '';
+                        setDetStatus(`Finished — detected ${res.total_boxes} box(es) across ${res.images_processed} frame(s)${detSaveFrames ? ' + saved frames' : ''} in ${res.output_dir}${vidNote}`);
                       } catch (err) {
                         setError(String(err));
                       } finally {
@@ -3147,6 +3278,16 @@ export default function App() {
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                       <span>{detStatus}</span>
+                    </div>
+                  )}
+                  {detVideoRel && (
+                    <div>
+                      <div className="mb-1.5 text-xs font-semibold text-slate-700">Saved Detection Overlay Video</div>
+                      <video
+                        controls
+                        className="max-h-72 w-full rounded-xl border border-slate-200 bg-black"
+                        src={`/api/v1/media/preview?root_alias=output&relative_path=${encodeURIComponent(detVideoRel)}`}
+                      />
                     </div>
                   )}
 
