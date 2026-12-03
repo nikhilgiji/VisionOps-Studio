@@ -181,6 +181,20 @@ Copy `.env.example` to `.env` to customize roots, ports, or database:
 - **Security & Governance:** [SECURITY.md](SECURITY.md) · [THREAT_MODEL.md](THREAT_MODEL.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
 - **Roadmap:** [Engineering Feature Matrix](docs/engineering/FEATURE_MATRIX_BY_VERSION.md) · [Product Roadmap & Ship Criteria](docs/product/PRODUCT_ROADMAP_AND_SHIP_CRITERIA.md)
 
+## Auto-Labeling Models & Citations
+
+VisionOps Studio integrates open-source foundation models for inference-only auto-labeling and diagnostics. **No model weights are packaged in this repository or its release binaries**; weights are downloaded directly from their official upstream repositories subject to each model's respective license:
+
+| Studio | Model / Method | Upstream Checkpoint / Repo | Citation | License |
+|---|---|---|---|---|
+| **Auto Segment** | **SAM 2** (Hiera Large) | [`facebook/sam2-hiera-large`](https://huggingface.co/facebook/sam2-hiera-large) | Ravi et al., *"SAM 2: Segment Anything in Images and Videos"*, Meta AI (2024) | Apache-2.0 |
+| **Auto Segment** *(Optional · Gated)* | **SAM 3** | [`facebook/sam3`](https://huggingface.co/facebook/sam3) | Meta AI *(requires Hugging Face access approval & `HF_TOKEN`)* | Upstream Meta License |
+| **Auto Segment** *(Optional · Gated)* | **DINOv3** (ViT-L/16) | [`facebook/dinov3-vitl16-pretrain-lvd1689m`](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m) | Meta AI *(requires Hugging Face access approval & `HF_TOKEN`)* | Upstream Meta License |
+| **Auto Depth & Live Depth** | **Depth Anything V2** (Small Relative & Metric Large) | [`depth-anything/Depth-Anything-V2-Small-hf`](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) · [`Depth-Anything-V2-Metric-Outdoor-Large-hf`](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Outdoor-Large-hf) | Yang et al., *"Depth Anything V2"*, NeurIPS 2024 | Apache-2.0 *(Small)* / CC-BY-NC-4.0 *(Large/Metric — check upstream card)* |
+| **Auto Detect** | **Grounding DINO** (Tiny) | [`IDEA-Research/grounding-dino-tiny`](https://huggingface.co/IDEA-Research/grounding-dino-tiny) | Liu et al., *"Grounding DINO: Marrying DINO with Grounded Pre-Training for Open-Set Object Detection"*, ECCV 2024 | Apache-2.0 |
+| **Auto Detect** | **RT-DETR** (Large) | [`ultralytics/assets` (`rtdetr-l.pt`)](https://github.com/ultralytics/assets) | Zhao et al., *"DETRs Beat YOLOs on Real-time Object Detection"*, CVPR 2024 | Apache-2.0 *(weights via Ultralytics runtime — verify AGPL/commercial terms)* |
+| **Model Evaluation & Self-Optimizer** | **TIDE** Error Diagnostics | [TIDE Methodology](https://arxiv.org/abs/2008.08115) | Bolya et al., *"TIDE: A General Toolbox for Identifying Object Detection Errors"*, ECCV 2020 | MIT |
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
