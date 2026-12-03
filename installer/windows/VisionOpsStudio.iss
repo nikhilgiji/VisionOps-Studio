@@ -150,7 +150,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Params, AppDir, LogFile: String;
+  PsExe, Params, AppDir, LogFile: String;
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
@@ -158,6 +158,10 @@ begin
     AppDir := ExpandConstant('{app}');
     if WizardIsTaskSelected('addtopath') then
       AddOwnedUserPath(AppDir);
+
+    PsExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+    if not FileExists(PsExe) then
+      PsExe := ExpandConstant('{win}\System32\WindowsPowerShell\v1.0\powershell.exe');
 
     Params := '-NoProfile -ExecutionPolicy Bypass -File "' + AppDir + '\bootstrap_runtime.ps1" -InstallDir "' + AppDir + '"';
     if WizardIsTaskSelected('installai') then
@@ -167,16 +171,19 @@ begin
         Params := Params + ' -EnableGpu';
     end;
 
+    Log('VisionOps bootstrap command: ' + PsExe + ' ' + Params);
     WizardForm.StatusLabel.Caption := 'Installing Python 3.12 runtime, FFmpeg, and selected AI components (please wait)...';
     WizardForm.FilenameLabel.Caption := 'Log: ' + AppDir + '\var\state\bootstrap_install.log';
     BootstrapSucceeded := False;
 
-    if Exec('powershell.exe', Params, AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    if Exec(PsExe, Params, AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
     begin
+      Log('VisionOps bootstrap completed with exit code 0.');
       BootstrapSucceeded := True;
     end
     else
     begin
+      Log('VisionOps bootstrap failed with exit code ' + IntToStr(ResultCode));
       LogFile := AppDir + '\var\state\bootstrap_install.log';
       if not WizardSilent then
       begin

@@ -73,13 +73,29 @@ jobs:
         shell: pwsh
         run: |
           $smokeDir = "C:\Temp\VisionOpsSmoke"
+          $innoLog = "C:\Temp\inno_setup.log"
           if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          if (Test-Path $innoLog) { Remove-Item -Force $innoLog }
+          New-Item -ItemType Directory -Force -Path "C:\Temp" | Out-Null
+
           Write-Host "Installing VisionOpsStudio-Setup.exe silently (base runtime, AI disabled)..."
-          $p = Start-Process -FilePath "dist\VisionOpsStudio-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$smokeDir`" /TASKS=`"!desktopicon,!addtopath,!installai,!enablegpu`"" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Setup exited with code $($p.ExitCode)" }
+          $p = Start-Process -FilePath "dist\VisionOpsStudio-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$innoLog /DIR=$smokeDir /TASKS=!desktopicon,!addtopath,!installai,!enablegpu" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path $innoLog) { Get-Content $innoLog -Tail 80 }
+            throw "Setup exited with code $($p.ExitCode)"
+          }
 
           $stateFile = Join-Path $smokeDir "var\state\install_state.json"
-          if (-not (Test-Path $stateFile)) { throw "Missing install_state.json after setup" }
+          if (-not (Test-Path $stateFile)) {
+            Write-Host "=== Inno Setup Log ==="
+            if (Test-Path $innoLog) { Get-Content $innoLog -Tail 80 }
+            Write-Host "=== Bootstrap Log ==="
+            $bLog = Join-Path $smokeDir "var\state\bootstrap_install.log"
+            if (Test-Path $bLog) { Get-Content $bLog -Tail 80 }
+            Write-Host "=== Installed Files ==="
+            Get-ChildItem -Path $smokeDir -Depth 2 -ErrorAction SilentlyContinue | Format-Table Name, FullName
+            throw "Missing install_state.json after setup"
+          }
           $state = Get-Content $stateFile -Raw | ConvertFrom-Json
           if (-not $state.runtime_ready) { throw "install_state.json reported runtime_ready=false: $($state | ConvertTo-Json)" }
           if ($state.install_ai) { throw "AI was unexpectedly installed despite !installai task" }
