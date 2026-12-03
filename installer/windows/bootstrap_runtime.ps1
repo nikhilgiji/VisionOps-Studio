@@ -73,20 +73,42 @@ try {
         } catch { }
     }
 
-    # 1. Ensure uv is available
+    # 1. Ensure uv.exe is available (direct .NET download of official release zip - avoids PS5.1 irm|iex module errors)
+    $toolsDir = Join-Path $InstallDir "tools"
+    $localUv = Join-Path $toolsDir "uv.exe"
     $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
-    if ($uvCmd) {
+    if (Test-Path $localUv) {
+        $uvExe = $localUv
+    } elseif ($uvCmd) {
         $uvExe = $uvCmd.Source
     } elseif (Test-Path "$env:USERPROFILE\.local\bin\uv.exe") {
         $uvExe = "$env:USERPROFILE\.local\bin\uv.exe"
     } elseif (Test-Path "$env:USERPROFILE\.cargo\bin\uv.exe") {
         $uvExe = "$env:USERPROFILE\.cargo\bin\uv.exe"
     } else {
-        Write-Host "[1/6] Installing uv package manager..." -ForegroundColor Yellow
-        $uvScript = Invoke-RestMethod -Uri "https://astral.sh/uv/install.ps1" -UseBasicParsing -ErrorAction Stop
-        Invoke-Expression $uvScript
-        $uvExe = "$env:USERPROFILE\.local\bin\uv.exe"
-        if (-not (Test-Path $uvExe)) { $uvExe = "$env:USERPROFILE\.cargo\bin\uv.exe" }
+        Write-Host "[1/6] Downloading uv.exe directly into $toolsDir ..." -ForegroundColor Yellow
+        New-Item -ItemType Directory -Force -Path $toolsDir -ErrorAction Stop | Out-Null
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+        $uvZip = Join-Path $toolsDir "uv-win64.zip"
+        $uvUrl = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip"
+        $wc = New-Object System.Net.WebClient
+        try {
+            $wc.DownloadFile($uvUrl, $uvZip)
+        } finally {
+            $wc.Dispose()
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $extractDir = Join-Path $toolsDir "uv_extract"
+        if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($uvZip, $extractDir)
+        $foundUv = Get-ChildItem -Path $extractDir -Filter "uv.exe" -Recurse | Select-Object -First 1
+        if (-not $foundUv) {
+            throw "uv.exe not found inside downloaded archive $uvUrl"
+        }
+        Copy-Item -Force -Path $foundUv.FullName -Destination $localUv
+        Remove-Item -Force -Path $uvZip -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force -Path $extractDir -ErrorAction SilentlyContinue
+        $uvExe = $localUv
     }
     if (-not $uvExe -or -not (Test-Path $uvExe)) {
         throw "Failed to install or locate uv.exe. Check network access and retry."
