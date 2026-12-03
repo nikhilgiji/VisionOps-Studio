@@ -68,6 +68,56 @@ jobs:
         run: |
           iscc installer/windows/VisionOpsStudio.iss
 
+      - name: Smoke-Qualify Installed Windows Setup (WIN-014)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $smokeDir = "C:\Temp\VisionOpsSmoke"
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          Write-Host "Installing VisionOpsStudio-Setup.exe silently (base runtime, AI disabled)..."
+          $p = Start-Process -FilePath "dist\VisionOpsStudio-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$smokeDir`" /TASKS=`"!desktopicon,!addtopath,!installai,!enablegpu`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exited with code $($p.ExitCode)" }
+
+          $stateFile = Join-Path $smokeDir "var\state\install_state.json"
+          if (-not (Test-Path $stateFile)) { throw "Missing install_state.json after setup" }
+          $state = Get-Content $stateFile -Raw | ConvertFrom-Json
+          if (-not $state.runtime_ready) { throw "install_state.json reported runtime_ready=false: $($state | ConvertTo-Json)" }
+          if ($state.install_ai) { throw "AI was unexpectedly installed despite !installai task" }
+
+          Write-Host "Launching installed VisionOps Studio and verifying /api/v1/health/live, /ready, and UI / ..."
+          $env:VISIONOPS_OPEN_IN_BROWSER = "true"
+          $env:VISIONOPS_SKIP_DEFAULT_MODEL_DOWNLOAD = "true"
+          $env:VISIONOPS_PORT = "18080"
+          $appProc = Start-Process -FilePath (Join-Path $smokeDir "visionops-studio-windows.exe") -WorkingDirectory $smokeDir -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $live = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/health/live" -TimeoutSec 2
+                if ($live.status -eq "ok") { $ready = $true; break }
+              } catch { }
+            }
+            if (-not $ready) {
+              Get-Content (Join-Path $smokeDir "var\state\visionops_diagnostics.log") -ErrorAction SilentlyContinue
+              throw "Installed app did not become healthy on port 18080"
+            }
+            $rdy = Invoke-RestMethod -Uri "http://127.0.0.1:18080/api/v1/health/ready" -TimeoutSec 5
+            if (-not $rdy.ready) { throw "Health ready=false: $($rdy | ConvertTo-Json)" }
+            $ui = Invoke-WebRequest -Uri "http://127.0.0.1:18080/" -UseBasicParsing -TimeoutSec 5
+            if ($ui.StatusCode -ne 200) { throw "UI returned HTTP $($ui.StatusCode)" }
+            Write-Host "Installed Windows smoke test PASSED!" -ForegroundColor Green
+          } finally {
+            Get-Process -Name "visionops-studio-windows", "python", "pythonw" -ErrorAction SilentlyContinue | Where-Object {
+              $_.Path -and $_.Path.ToLowerInvariant().StartsWith($smokeDir.ToLowerInvariant())
+            } | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+          $unins = Join-Path $smokeDir "unins000.exe"
+          if (Test-Path $unins) {
+            Start-Process -FilePath $unins -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          }
+
       - name: Upload Build Artifact (for development testing)
         uses: actions/upload-artifact@v4
         with:

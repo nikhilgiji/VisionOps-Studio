@@ -24,6 +24,7 @@ class SAM2Adapter:
 
     def capabilities(self) -> CapabilityManifest:
         torch_ok = False
+        torch_load_err: str | None = None
         sam2_ok = False
         hf_sam2_ok = False
         cuda_ok = False
@@ -33,6 +34,11 @@ class SAM2Adapter:
             cuda_ok = bool(torch.cuda.is_available())
         except ImportError:
             pass
+        except OSError as exc:
+            torch_load_err = (
+                f"PyTorch is installed but its native DLL failed to load ({exc}). "
+                "On Windows, install Microsoft Visual C++ Redistributable (x64) or re-run setup in CPU mode."
+            )
         try:
             import sam2  # type: ignore[import-not-found]  # noqa: F401
             sam2_ok = True
@@ -46,16 +52,32 @@ class SAM2Adapter:
             pass
 
         ckpt_ok = self.checkpoint_path is not None and self.checkpoint_path.exists()
-        is_safetensors = ckpt_ok and self.checkpoint_path is not None and self.checkpoint_path.suffix.lower() == ".safetensors"
-        backend_ok = hf_sam2_ok if is_safetensors else (sam2_ok or hf_sam2_ok)
+        suffix = self.checkpoint_path.suffix.lower() if (self.checkpoint_path is not None) else ""
+        is_safetensors = ckpt_ok and suffix == ".safetensors"
+        is_pt = ckpt_ok and suffix in {".pt", ".pth"}
+
+        # Strict format-to-backend parity (WIN-015): .pt requires Meta 'sam2'; .safetensors requires transformers+safetensors
+        if is_safetensors:
+            backend_ok = hf_sam2_ok
+        elif is_pt:
+            backend_ok = sam2_ok
+        else:
+            backend_ok = hf_sam2_ok or sam2_ok
+
         available = torch_ok and backend_ok and ckpt_ok
         reason = None
         if not torch_ok:
-            reason = "PyTorch not installed (install optional [gpu] extra)."
-        elif not backend_ok:
-            reason = "Install transformers+safetensors (for .safetensors) or sam2 (for .pt)."
+            reason = torch_load_err or "PyTorch not installed (install optional [ai] or [gpu] extra)."
         elif not ckpt_ok:
             reason = "SAM 2 checkpoint file not configured or missing."
+        elif not backend_ok:
+            if is_pt:
+                reason = (
+                    "Custom SAM 2 .pt checkpoints require the separate Meta 'sam2' package, which is not installed. "
+                    "Use the default Hugging Face model.safetensors checkpoint (supported via transformers) or install 'sam2'."
+                )
+            else:
+                reason = "Install transformers and safetensors (optional [ai] extra) for Hugging Face SAM 2 .safetensors checkpoints."
 
         return CapabilityManifest(
             model_id="sam2-hiera-large",

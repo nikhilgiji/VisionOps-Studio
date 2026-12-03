@@ -51,9 +51,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   ready: () => req<{ ready: boolean; ffmpeg_available: boolean; roots_mounted: boolean }>('/api/v1/health/ready'),
   devices: () => req<{ gpu_available: boolean; mode: string; note: string }>('/api/v1/devices'),
-  sources: (relativeDir = '') =>
+  sources: (relativeDir = '', rootAlias: 'input' | 'output' = 'input') =>
     req<{ count: number; items: MediaEntry[] }>(
-      `/api/v1/sources?root_alias=input&relative_dir=${encodeURIComponent(relativeDir)}`
+      `/api/v1/sources?root_alias=${rootAlias}&relative_dir=${encodeURIComponent(relativeDir)}`
     ),
   uploadVideo: async (file: File) => {
     const res = await fetch(`/api/v1/videos/uploads?filename=${encodeURIComponent(file.name)}`, {

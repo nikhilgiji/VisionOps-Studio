@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import socket
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -144,13 +145,17 @@ def process_one_job(settings: Settings, store: JobStore, worker_id: str) -> bool
     return True
 
 
-def run_worker_loop(settings: Settings) -> None:
+def run_worker_loop(settings: Settings, stop_event: threading.Event | None = None) -> None:
     settings.ensure_local_dirs()
     store = JobStore(settings.db_path)
     worker_id = f"{socket.gethostname()}-{int(time.time())}"
     logger.info("VisionOps worker %s started (db=%s)", worker_id, settings.db_path)
 
-    while True:
+    while stop_event is None or not stop_event.is_set():
         did_work = process_one_job(settings, store, worker_id)
         if not did_work:
-            time.sleep(settings.worker_poll_seconds)
+            if stop_event is not None:
+                stop_event.wait(settings.worker_poll_seconds)
+            else:
+                time.sleep(settings.worker_poll_seconds)
+    logger.info("VisionOps worker %s stopped cleanly", worker_id)

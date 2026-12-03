@@ -173,7 +173,7 @@ def extract_frames(
         raw_files = sorted(staging_dir.glob(f"raw_*.{ext}"))
         records: list[dict] = []
         for idx, raw_file in enumerate(raw_files):
-            final_name = format_frame_filename(source_path.stem, idx, config.naming)
+            final_name = format_frame_filename(source_path.stem, idx, config.naming, output_dir=output_dir)
             final_path = output_dir / final_name
             raw_file.replace(final_path)
             records.append(

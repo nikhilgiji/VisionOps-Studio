@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from visionops.core.video.naming import sanitize_filename_component
+from visionops.core.video.naming import bound_assembled_filename, sanitize_filename_component
 
 
 def _ffmpeg_extract_single(video_path: Path, timestamp_seconds: float, dest: Path) -> None:
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg was not found on PATH. Ensure VisionOps Studio FFmpeg provisioning completed.")
     cmd = [
         "ffmpeg",
         "-y",
@@ -50,13 +53,13 @@ def extract_hard_frame_at_timestamp(
     safe_prefix = sanitize_filename_component(prefix, fallback="hard") if prefix else ""
     safe_stem = sanitize_filename_component(raw_video_path.stem, fallback="video")
     ts_ms = int(round(timestamp_seconds * 1000))
-    parts = [p for p in (safe_prefix, safe_stem, f"t{ts_ms:08d}ms") if p]
-    filename = f"{'_'.join(parts)}.{ext}"
+    ts_token = f"t{ts_ms:08d}ms"
+    filename = bound_assembled_filename([safe_prefix, safe_stem], ts_token, ext, output_dir=output_dir)
     dest = output_dir / filename
 
     counter = 1
     while dest.exists():
-        filename = f"{'_'.join(parts)}_{counter:02d}.{ext}"
+        filename = bound_assembled_filename([safe_prefix, safe_stem], f"{ts_token}_{counter:02d}", ext, output_dir=output_dir)
         dest = output_dir / filename
         counter += 1
 

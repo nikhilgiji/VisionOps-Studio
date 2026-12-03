@@ -133,6 +133,8 @@ export default function App() {
   const [cmpMatchedPairs, setCmpMatchedPairs] = useState<{ name: string; raw: string; pred: string }[]>([]);
   const [cmpRawVideo, setCmpRawVideo] = useState<string>('');
   const [cmpPredVideo, setCmpPredVideo] = useState<string>('');
+  const [cmpPredRoot, setCmpPredRoot] = useState<'input' | 'output'>('output');
+  const [outputVideos, setOutputVideos] = useState<MediaEntry[]>([]);
   const [cmpPrefix, setCmpPrefix] = useState<string>('hard');
   const [cmpFolder, setCmpFolder] = useState<string>('hard_frames_raw');
   const [cmpPredOutFolder, setCmpPredOutFolder] = useState<string>('hard_frames_seg');
@@ -484,6 +486,7 @@ export default function App() {
       setReady(r.ready);
       setDeviceNote(d.note);
       setSources(s.items);
+      api.sources('', 'output').then((ov) => setOutputVideos(ov.items)).catch(() => {});
       if (s.items.length > 0 && selected.length === 0) setSelected([s.items[0].relative_path]);
       setImageEntries(imgs.items);
       if (imgs.items.length > 0 && selectedImages.length === 0) {
@@ -540,7 +543,7 @@ export default function App() {
       const res = await api.extractHardFrame({
         raw_root_alias: 'input',
         raw_relative_path: cmpRawVideo,
-        pred_root_alias: 'input',
+        pred_root_alias: cmpPredRoot,
         pred_relative_path: cmpPredVideo || null,
         timestamp_seconds: ts,
         output_root_alias: 'output',
@@ -1350,9 +1353,42 @@ export default function App() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-[11px] font-semibold text-slate-600">Segmentation / Predicted Video (Primary)</label>
-                      <select value={cmpPredVideo} onChange={(e) => setCmpPredVideo(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
-                        <option value="">Select predicted video...</option>
-                        {sources.map((s) => <option key={s.relative_path} value={s.relative_path}>{s.relative_path}</option>)}
+                      <select
+                        value={cmpPredVideo ? `${cmpPredRoot}::${cmpPredVideo}` : ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) {
+                            setCmpPredVideo('');
+                            return;
+                          }
+                          const sep = val.indexOf('::');
+                          if (sep > 0) {
+                            setCmpPredRoot(val.slice(0, sep) as 'input' | 'output');
+                            setCmpPredVideo(val.slice(sep + 2));
+                          } else {
+                            setCmpPredRoot('input');
+                            setCmpPredVideo(val);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      >
+                        <option value="">Select predicted / overlay video...</option>
+                        {outputVideos.length > 0 && (
+                          <optgroup label="Generated Overlay / Inference Videos (output/)">
+                            {outputVideos.map((s) => (
+                              <option key={`output::${s.relative_path}`} value={`output::${s.relative_path}`}>
+                                output/{s.relative_path}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="Input Videos (input/)">
+                          {sources.map((s) => (
+                            <option key={`input::${s.relative_path}`} value={`input::${s.relative_path}`}>
+                              input/{s.relative_path}
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
                     </div>
                     <div>
@@ -1377,7 +1413,7 @@ export default function App() {
                         <video
                           ref={predVideoRef}
                           controls
-                          src={`/api/v1/media/preview?root_alias=input&relative_path=${encodeURIComponent(cmpPredVideo)}`}
+                          src={`/api/v1/media/preview?root_alias=${cmpPredRoot}&relative_path=${encodeURIComponent(cmpPredVideo)}`}
                           onPlay={() => rawVideoRef.current?.play().catch(() => {})}
                           onPause={() => rawVideoRef.current?.pause()}
                           onSeeked={() => {

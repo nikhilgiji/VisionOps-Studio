@@ -6,7 +6,6 @@
 [![Frontend](https://img.shields.io/badge/UI-React_%2B_TypeScript_%2B_Vite-violet.svg)](frontend/)
 [![Status](https://img.shields.io/badge/release-v2.0.0-emerald.svg)](CHANGELOG.md)
 [![Medium](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-000000?logo=medium&logoColor=white)](https://medium.com/@nikhilfrancisgiji/inside-visionops-studio-building-a-self-hosted-mcp-native-computer-vision-workspace-with-safe-c1abae9925bb)
-[![Medium](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-12100E.svg?logo=medium&logoColor=white)](https://medium.com/@nikhilfrancisgiji/inside-visionops-studio-building-a-self-hosted-mcp-native-computer-vision-workspace-with-safe-c1abae9925bb)
 
 **VisionOps Studio** is an open-source, self-hosted, performance-first computer vision engineering workspace. It replaces fragile one-off scripts with a modern dark/light browser studio, durable background worker, CLI, and Python SDK (`VisionOps` / `AsyncVisionOps`) for **video & image data engineering, Auto Segment (SAM 2 / SAM 3 / DINOv3), Auto Depth (Depth Anything V2), Auto Detect (Grounding DINO / RT-DETR-Large), Live Video Inference & MLflow-style Metrics, TIDE Model Evaluation, Integrations Hub (MinIO/S3, Label Studio, MLflow, SQL), VisionOps Agent & MCP, and Conversion Studio (ONNX / PyTorch JIT / CoreML)**.
 

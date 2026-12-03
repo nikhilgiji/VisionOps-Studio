@@ -35,16 +35,19 @@ DEFAULT_MODELS = {
     "depth": {
         "hf_repo": "depth-anything/Depth-Anything-V2-Small-hf",
         "local_dir": "depth-anything-v2-small-hf",
+        "required_files": ["config.json", "preprocessor_config.json"],
         "description": "Depth Anything V2 Small HF (Auto Depth & Live Depth · Relative)",
     },
     "depth-metric": {
         "hf_repo": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Large-hf",
         "local_dir": "depth-anything-v2-metric-large-hf",
+        "required_files": ["config.json", "preprocessor_config.json"],
         "description": "Depth Anything V2 Metric Outdoor Large HF (Auto Depth · Metric)",
     },
     "grounding-dino": {
         "hf_repo": "IDEA-Research/grounding-dino-tiny",
         "local_dir": "grounding-dino-tiny",
+        "required_files": ["config.json", "preprocessor_config.json"],
         "description": "Grounding DINO Tiny (Auto Detect · Zero-Shot)",
     },
     "rtdetr": {
@@ -74,10 +77,37 @@ def _download_file(url: str, dest: Path) -> str:
             tmp.unlink(missing_ok=True)
 
 
-def _download_hf_snapshot(repo_id: str, dest_dir: Path, *, gated: bool = False) -> str:
-    if dest_dir.exists() and (any(dest_dir.glob("*.safetensors")) or any(dest_dir.glob("*.bin")) or any(dest_dir.glob("*.pt"))):
-        print(f"[skip] {dest_dir.name}/ already exists")
+def is_snapshot_complete(dest_dir: Path, required_files: list[str] | None = None) -> bool:
+    """Validate that a Hugging Face snapshot contains weights, required config files, and completion metadata (WIN-011)."""
+    if not dest_dir.exists() or not dest_dir.is_dir():
+        return False
+    has_weights = any(
+        p.is_file() and p.stat().st_size > 0
+        for pattern in ("*.safetensors", "*.bin", "*.pt")
+        for p in dest_dir.glob(pattern)
+    )
+    if not has_weights:
+        return False
+    for req in (required_files or ["config.json"]):
+        req_path = dest_dir / req
+        if not req_path.is_file() or req_path.stat().st_size == 0:
+            return False
+    marker = dest_dir / ".snapshot_complete.json"
+    return marker.is_file() and marker.stat().st_size > 0
+
+
+def _download_hf_snapshot(
+    repo_id: str,
+    dest_dir: Path,
+    *,
+    gated: bool = False,
+    required_files: list[str] | None = None,
+) -> str:
+    if is_snapshot_complete(dest_dir, required_files=required_files):
+        print(f"[skip] {dest_dir.name}/ verified complete")
         return "ready"
+    if dest_dir.exists():
+        print(f"[repair] {dest_dir.name}/ is incomplete (missing required config/marker); resuming download...")
     token = os.environ.get("HF_TOKEN") or None
     if gated and not token:
         print(f"[skip] {repo_id} is gated on Hugging Face. Set HF_TOKEN (after accepting license) or upload weights via UI.")
@@ -90,9 +120,28 @@ def _download_hf_snapshot(repo_id: str, dest_dir: Path, *, gated: bool = False) 
         return "failed"
 
     dest_dir.mkdir(parents=True, exist_ok=True)
+    marker = dest_dir / ".snapshot_complete.json"
+    marker.unlink(missing_ok=True)
     try:
         snapshot_download(repo_id=repo_id, local_dir=str(dest_dir), token=token)
-        print(f"[done] {dest_dir.name}/ ready")
+        # Validate required files before writing completion marker
+        import json as _json
+        from datetime import datetime, timezone
+
+        missing = [r for r in (required_files or ["config.json"]) if not (dest_dir / r).is_file()]
+        has_weights = any(
+            p.is_file() and p.stat().st_size > 0
+            for pattern in ("*.safetensors", "*.bin", "*.pt")
+            for p in dest_dir.glob(pattern)
+        )
+        if not has_weights or missing:
+            print(f"[error] Snapshot {repo_id} incomplete after download (has_weights={has_weights}, missing={missing})")
+            return "failed"
+        marker.write_text(
+            _json.dumps({"repo_id": repo_id, "verified_utc": datetime.now(timezone.utc).isoformat()}, indent=2),
+            encoding="utf-8",
+        )
+        print(f"[done] {dest_dir.name}/ verified ready")
         return "ready"
     except Exception as exc:  # noqa: BLE001
         print(f"[error] Could not download {repo_id}: {exc}")
@@ -131,7 +180,12 @@ def main(argv: list[str] | None = None) -> int:
         if "url" in spec:
             status = _download_file(spec["url"], models_dir / spec["filename"])
         else:
-            status = _download_hf_snapshot(spec["hf_repo"], models_dir / spec["local_dir"], gated=bool(spec.get("gated", False)))
+            status = _download_hf_snapshot(
+                spec["hf_repo"],
+                models_dir / spec["local_dir"],
+                gated=bool(spec.get("gated", False)),
+                required_files=spec.get("required_files"),
+            )
         if status == "ready":
             ready.append(key)
         elif status == "skipped_gated":

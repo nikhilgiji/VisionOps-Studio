@@ -337,23 +337,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if res.returncode == 0:
                     selected = res.stdout.strip().rstrip("/")
             elif os.name == "nt":
-                tk_code = (
-                    "import tkinter as tk; from tkinter import filedialog; "
-                    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-                    f'p = filedialog.askdirectory(title="{title}"); '
-                    "print(p or ''); r.destroy()"
-                )
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                res = subprocess.run(
-                    [sys.executable, "-c", tk_code],
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    creationflags=creationflags,
-                )
-                if res.returncode == 0 and res.stdout.strip():
-                    selected = res.stdout.strip()
-                else:
+                # Avoid invoking pythonw.exe or a frozen PyInstaller exe with -c (WIN-R08)
+                console_py: Path | None = None
+                if not getattr(sys, "frozen", False):
+                    cur_exe = Path(sys.executable)
+                    if cur_exe.name.lower() == "pythonw.exe":
+                        sib = cur_exe.with_name("python.exe")
+                        if sib.exists():
+                            console_py = sib
+                    else:
+                        console_py = cur_exe
+                if console_py is not None:
+                    tk_code = (
+                        "import tkinter as tk; from tkinter import filedialog; "
+                        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+                        f'p = filedialog.askdirectory(title="{title}"); '
+                        "print(p or ''); r.destroy()"
+                    )
+                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    res = subprocess.run(
+                        [str(console_py), "-c", tk_code],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        creationflags=creationflags,
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        selected = res.stdout.strip()
+                if not selected:
                     ps_script = (
                         "Add-Type -AssemblyName System.Windows.Forms; "
                         "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'; "
@@ -428,22 +439,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if res.returncode == 0:
                     selected = res.stdout.strip()
             elif os.name == "nt":
-                tk_code = (
-                    "import tkinter as tk; from tkinter import filedialog; "
-                    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-                    f'p = filedialog.askopenfilename(title="{title}", filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"), ("All files", "*.*")]); '
-                    "print(p or ''); r.destroy()"
-                )
-                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                res = subprocess.run(
-                    [sys.executable, "-c", tk_code],
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    creationflags=creationflags,
-                )
-                if res.returncode == 0 and res.stdout.strip():
-                    selected = res.stdout.strip()
+                # Avoid invoking pythonw.exe or a frozen exe with -c; add PowerShell OpenFileDialog fallback (WIN-R08)
+                console_py: Path | None = None
+                if not getattr(sys, "frozen", False):
+                    cur_exe = Path(sys.executable)
+                    if cur_exe.name.lower() == "pythonw.exe":
+                        sib = cur_exe.with_name("python.exe")
+                        if sib.exists():
+                            console_py = sib
+                    else:
+                        console_py = cur_exe
+                if console_py is not None:
+                    tk_code = (
+                        "import tkinter as tk; from tkinter import filedialog; "
+                        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+                        f'p = filedialog.askopenfilename(title="{title}", filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff"), ("All files", "*.*")]); '
+                        "print(p or ''); r.destroy()"
+                    )
+                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    res = subprocess.run(
+                        [str(console_py), "-c", tk_code],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        creationflags=creationflags,
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        selected = res.stdout.strip()
+                if not selected:
+                    ps_script = (
+                        "Add-Type -AssemblyName System.Windows.Forms; "
+                        "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'; "
+                        "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+                        f'$dlg.Title = "{title}"; '
+                        "$dlg.Filter = 'Image Files|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff|All Files|*.*'; "
+                        "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName }"
+                    )
+                    res2 = subprocess.run(
+                        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-Command", ps_script],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                    )
+                    if res2.returncode == 0:
+                        selected = res2.stdout.strip()
             else:
                 if shutil.which("zenity"):
                     res = subprocess.run(
@@ -1704,6 +1743,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if req.pred_relative_path
                 else None
             )
+            if pred_path is not None and not pred_path.exists() and req.pred_relative_path:
+                alt_pred_alias = "output" if req.pred_root_alias == "input" else "input"
+                try:
+                    alt_pred = roots.resolve(alt_pred_alias, req.pred_relative_path, require_writable=False)
+                    if alt_pred.exists() and alt_pred.is_file():
+                        pred_path = alt_pred
+                except PathSafetyError:
+                    pass
             pred_out_dir = (
                 roots.resolve(req.output_root_alias, req.pred_output_folder_name, require_writable=True)
                 if req.pred_output_folder_name and pred_path is not None
@@ -2118,6 +2165,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if req.pred_relative_path
                 else None
             )
+            if pred_path is not None and not pred_path.exists() and req.pred_relative_path:
+                alt_pred_alias = "output" if req.pred_root_alias == "input" else "input"
+                try:
+                    alt_pred = roots.resolve(alt_pred_alias, req.pred_relative_path, require_writable=False)
+                    if alt_pred.exists() and alt_pred.is_file():
+                        pred_path = alt_pred
+                except PathSafetyError:
+                    pass
             pred_out_dir = (
                 roots.resolve(req.output_root_alias, req.pred_output_folder_name, require_writable=True)
                 if req.pred_output_folder_name and pred_path is not None
